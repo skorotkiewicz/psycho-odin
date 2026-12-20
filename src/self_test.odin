@@ -72,7 +72,40 @@ test_audio_fx :: proc() {
 	fmt.println("self-test: audio fx ok")
 }
 
+// Exercise the cached geometry, not just the draft heading target. A pace
+// change halfway round used to produce a cusp when the lap was closed.
+test_spiral_joins :: proc() {
+	for limit in ([?]int{-1, int(TRACK_MIN_SPEED_PERCENT)}) {
+		for seed in 0 ..< 2 {
+			nodes := make([]Track_Node, 5 * TRACK_SECTION_LENGTH)
+			defer delete(nodes)
+			start := 2 * TRACK_SECTION_LENGTH
+			for &node, i in nodes {
+				node.pace = 0.25
+				if i >= start && i < start + TRACK_SECTION_LENGTH {
+					node.mid = 0.65
+					node.pace = 0.45 if i < start + TRACK_SECTION_LENGTH / 2 else 0.9
+				}
+			}
+			compose_track(nodes, u32(seed), limit)
+			assert(nodes[start].section == SPIRAL && track_is_closed(nodes))
+			first := start + SPIRAL_RAMP
+			last := start + TRACK_SECTION_LENGTH - 1 - SPIRAL_RAMP
+			assert(abs(nodes[first].curve_x - nodes[last].curve_x) < 0.01)
+			assert(abs(nodes[first].curve_z - nodes[last].curve_z) < 0.01)
+			assert(nodes[last].curve_y > nodes[first].curve_y + 5)
+			turn := nodes[last - 1].heading - nodes[first].heading
+			assert(abs(abs(turn) - f32(2 * math.PI)) < 0.2, "coil must complete a revolution")
+			assert((turn > 0) == (seed == 1))
+			for i in first ..= last {
+				assert(abs(nodes[i].heading - nodes[i - 1].heading) < 0.18, "abrupt spiral turn")
+			}
+		}
+	}
+}
+
 test_track_and_geometry :: proc() {
+	test_spiral_joins()
 	assert(track_section_for_music(0.1, 0.1, 0.05, 0.2) == CLIMB)
 	assert(track_section_for_music(0.5, 0.2, 0.1, 0.6) == DROP)
 	assert(track_section_for_music(0.2, 0.25, 0.1, 0.5) == SLALOM)
@@ -1198,7 +1231,7 @@ test_analysis_dynamics :: proc() {
 }
 
 test_map_cache :: proc() {
-	assert(MAP_VERSION == 3, "channel-energy and timestamp fixes must invalidate older caches")
+	assert(MAP_VERSION == 5, "regenerate courses with corrected spiral geometry")
 	nodes := [3]Track_Node {
 		{curve_z = 1.25, heading = 0.1, pitch = -0.2, lane = -1, width = 4, distance = 0},
 		{curve_z = 3.50, heading = 0.2, pitch = 0.3, lane = 0, width = 4, distance = 3},

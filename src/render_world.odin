@@ -281,6 +281,10 @@ ride_camera :: proc(
 	future_pitch := pitch_sample(nodes, preview_position)
 	turn_preview := clamp(future_heading - base_heading, -0.7, 0.7)
 	pitch_preview := clamp(future_pitch - base_pitch, -0.45, 0.45)
+	// At the apex the far preview is almost behind the ship. Ease toward a
+	// shorter sight line instead of pointing across the inside of the coil.
+	tight_turn := clamp((abs(turn_preview) - 0.35) / 0.35, 0, 1)
+	far_look.x += (near_look.x - far_look.x) * tight_turn
 	camera_bank := clamp(turn_preview * 0.48 + steer_lean * 0.035, -0.29, 0.29)
 	player_x := lane_position(base_width, player_lane)
 	// A chase camera should lag the route. Fully aiming at the far centerline mathematically
@@ -309,7 +313,7 @@ ride_camera :: proc(
 	return {
 		position = {player_x * 0.72 + shake_x, camera_y, camera_z},
 		target = {target_x, target_y + 0.05, target_z},
-		up = {-camera_bank, 1, 0},
+		up = {camera_bank, 1, 0},
 		fovy = 66 +
 		pace_curve * 18 +
 		turn_fov +

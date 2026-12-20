@@ -6,8 +6,7 @@ import rl "vendor:raylib"
 CHASE_CAMERA_Z :: f32(-6.35)
 CHASE_CAMERA_MIN_Y :: f32(2.25)
 ROAD_CAMERA_CLEARANCE :: f32(1.5)
-SPIRAL_CLOSURE_SCALE :: f32(2.2)
-SPIRAL_SMOOTHING_PASSES :: 2
+SPIRAL_RAMP :: 4
 SPIRAL_MIN_CACHED_RISE :: f32(12)
 
 closure_correction :: proc(value_delta, derivative_delta, u: f32) -> f32 {
@@ -15,6 +14,31 @@ closure_correction :: proc(value_delta, derivative_delta, u: f32) -> f32 {
 	u3 := u2 * u
 	// Cubic Hermite correction closes both value and first derivative at the seam.
 	return (-2 * u3 + 3 * u2) * value_delta + (u3 - u2) * derivative_delta
+}
+
+// Fit the coil in a fixed horizontal frame. Advancing the lap under it
+// would add a second velocity that can cancel or reverse the tangent.
+place_spiral :: proc(nodes: []Track_Node, points: []rl.Vector3, start: int) {
+	first := start + SPIRAL_RAMP
+	last := start + TRACK_SECTION_LENGTH - 1 - SPIRAL_RAMP
+	origin := points[first]
+	approach := origin - points[first - 1]
+	departure := points[last + 1] - points[last]
+	approach.y, departure.y = 0, 0
+	forward := rl.Vector3Normalize(rl.Vector3Normalize(approach) + rl.Vector3Normalize(departure))
+	direction := f32(1) if nodes[last].heading > nodes[first].heading else f32(-1)
+	side := rl.Vector3{forward.z, 0, -forward.x} * direction
+	travel := nodes[last].distance - nodes[first].distance
+	radius := travel / f32(2 * math.PI)
+	for i in first ..= last {
+		// Share the turn between time and distance to soften sudden pace changes.
+		elapsed := f32(i - first) / f32(last - first)
+		distance := (nodes[i].distance - nodes[first].distance) / travel
+		angle := f64(elapsed + distance) * math.PI
+		point :=
+			origin + radius * (forward * f32(math.sin(angle)) + side * f32(1 - math.cos(angle)))
+		points[i].x, points[i].z = point.x, point.z
+	}
 }
 
 close_track_loop :: proc(nodes: []Track_Node) {
@@ -25,6 +49,18 @@ close_track_loop :: proc(nodes: []Track_Node) {
 	raw_length := nodes[last_i].distance - first_distance
 	if raw_length <= 0.001 do return
 
+	// Height follows song time even where horizontal lap travel pauses.
+	lap := make([]f32, count)
+	defer delete(lap)
+	for i in 1 ..< count {
+		local := i % TRACK_SECTION_LENGTH
+		lap[i] = lap[i - 1]
+		if nodes[i].section != SPIRAL ||
+		   local <= SPIRAL_RAMP ||
+		   local >= TRACK_SECTION_LENGTH - SPIRAL_RAMP {
+			lap[i] += nodes[i].distance - nodes[i - 1].distance
+		}
+	}
 	first_u := clamp((nodes[1].distance - first_distance) / raw_length, 0.000001, 1)
 	last_u := clamp((nodes[last_i - 1].distance - first_distance) / raw_length, 0, 0.999999)
 	start_dxdu := (nodes[1].curve_x - nodes[0].curve_x) / first_u
@@ -39,15 +75,16 @@ close_track_loop :: proc(nodes: []Track_Node) {
 	tau := f32(2 * math.PI)
 	// The three radial lobes produce broad curvature reversals while remaining a single,
 	// non-self-intersecting loop. The scale keeps its circumference close to the open ride.
-	loop_radius := max(24, raw_length / (tau * 1.08))
+	loop_radius := max(24, lap[last_i] / (tau * 1.08))
 	start_radius := loop_radius * 1.16
 	for i in 0 ..< count {
 		u := clamp((nodes[i].distance - first_distance) / raw_length, 0, 1)
-		theta := u * tau
+		lap_u := lap[i] / lap[last_i]
+		theta := lap_u * tau
 		raw_radial :=
 			nodes[i].curve_x -
 			nodes[0].curve_x -
-			closure_correction(delta_x, end_dxdu - start_dxdu, u)
+			closure_correction(delta_x, (end_dxdu - start_dxdu) * lap[last_i] / raw_length, lap_u)
 		raw_height :=
 			nodes[i].curve_y -
 			nodes[0].curve_y -
@@ -63,56 +100,6 @@ close_track_loop :: proc(nodes: []Track_Node) {
 			loop_height + music_height,
 			radius * f32(math.sin(f64(theta))),
 		}
-		if nodes[i].section == SPIRAL {
-			// The normal loop wrapper deliberately discards the draft track's forward
-			// coordinate. Preserve a spiral's local X/Z loop in the radial/tangent
-			// plane so its full revolution survives into the cached centerline.
-			section_start := (i / TRACK_SECTION_LENGTH) * TRACK_SECTION_LENGTH
-			section_end := min(last_i, section_start + TRACK_SECTION_LENGTH - 1)
-			section_span := max(1, section_end - section_start)
-			section_phase := f32(i - section_start) / f32(section_span)
-			start_node := nodes[section_start]
-			end_node := nodes[section_end]
-			baseline_x :=
-				start_node.curve_x + (end_node.curve_x - start_node.curve_x) * section_phase
-			baseline_z :=
-				start_node.curve_z + (end_node.curve_z - start_node.curve_z) * section_phase
-			draft_x := nodes[i].curve_x - baseline_x
-			draft_z := nodes[i].curve_z - baseline_z
-			start_cos := f32(math.cos(f64(start_node.heading)))
-			start_sin := f32(math.sin(f64(start_node.heading)))
-			local_lateral := draft_x * start_cos - draft_z * start_sin
-			local_forward := draft_x * start_sin + draft_z * start_cos
-			preserve_scale := SPIRAL_CLOSURE_SCALE
-			local_lateral *= preserve_scale
-			local_forward *= preserve_scale
-			radial_x := -f32(math.cos(f64(theta)))
-			radial_z := f32(math.sin(f64(theta)))
-			tangent_x := f32(math.sin(f64(theta)))
-			tangent_z := f32(math.cos(f64(theta)))
-			wrapped[i].x += local_lateral * radial_x + local_forward * tangent_x
-			wrapped[i].z += local_lateral * radial_z + local_forward * tangent_z
-		}
-	}
-	// The preserved loop rides on top of the broad closure curve. Smooth only
-	// interior spiral nodes so those two motions cannot form a one-node cusp.
-	smoothed := make([]rl.Vector3, count)
-	defer delete(smoothed)
-	for _ in 0 ..< SPIRAL_SMOOTHING_PASSES {
-		copy(smoothed, wrapped)
-		for i in 1 ..< last_i {
-			if nodes[i - 1].section != SPIRAL ||
-			   nodes[i].section != SPIRAL ||
-			   nodes[i + 1].section != SPIRAL {
-				continue
-			}
-			smoothed[i] = {
-				(wrapped[i - 1].x + wrapped[i].x * 2 + wrapped[i + 1].x) * 0.25,
-				(wrapped[i - 1].y + wrapped[i].y * 2 + wrapped[i + 1].y) * 0.25,
-				(wrapped[i - 1].z + wrapped[i].z * 2 + wrapped[i + 1].z) * 0.25,
-			}
-		}
-		copy(wrapped, smoothed)
 	}
 	// Loop closure can tilt a locally rising coil downhill. Guarantee a gentle
 	// cached ascent with a smooth lift, then return that lift to zero across the
@@ -124,6 +111,7 @@ close_track_loop :: proc(nodes: []Track_Node) {
 		recovery_start := section_end + 1
 		if recovery_start >= last_i do continue
 		recovery_end := min(last_i, recovery_start + TRACK_SECTION_LENGTH - 1)
+		place_spiral(nodes, wrapped, section_start)
 		cached_rise := wrapped[section_end].y - wrapped[section_start].y
 		lift := max(0, SPIRAL_MIN_CACHED_RISE - cached_rise)
 		if lift <= 0 do continue
@@ -142,6 +130,15 @@ close_track_loop :: proc(nodes: []Track_Node) {
 	}
 	// Avoid a tiny floating-point crack from sin/cos(2*pi).
 	wrapped[last_i] = wrapped[0]
+	// On short laps the sampled entrance and exit chords can disagree even
+	// when the analytic tangent matches. Align them without changing speed.
+	if count >= 8 {
+		entry := wrapped[1] - wrapped[0]
+		exit := wrapped[0] - wrapped[last_i - 1]
+		tangent := rl.Vector3Normalize(rl.Vector3Normalize(entry) + rl.Vector3Normalize(exit))
+		wrapped[1] = wrapped[0] + tangent * rl.Vector3Length(entry)
+		wrapped[last_i - 1] = wrapped[0] - tangent * rl.Vector3Length(exit)
+	}
 	for i in 0 ..< count {
 		nodes[i].curve_x = wrapped[i].x
 		nodes[i].curve_y = wrapped[i].y
@@ -359,7 +356,10 @@ road_near_sample_position :: proc(
 
 heading_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {
 	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	return nodes[i].heading + wrapped_angle_delta(nodes[next_i].heading, nodes[i].heading) * fraction
+	return(
+		nodes[i].heading +
+		wrapped_angle_delta(nodes[next_i].heading, nodes[i].heading) * fraction \
+	)
 }
 
 pitch_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {

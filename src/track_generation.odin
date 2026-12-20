@@ -203,7 +203,9 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 		pitch = pitch * 0.78 + pitch_target * 0.22
 		step_distance := ROAD_STEP * track_speed_multiplier(node.pace, speed_limit)
 		horizontal_step := f32(math.cos(f64(pitch))) * step_distance
-		center_x += f32(math.sin(f64(heading))) * horizontal_step
+		// The coil is fitted after closing the lap. Keep its ramps tangent
+		// to the lap even if a beat changes speed halfway round the turn.
+		if section != SPIRAL do center_x += f32(math.sin(f64(heading))) * horizontal_step
 		center_y += f32(math.sin(f64(pitch))) * step_distance
 		center_z += f32(math.cos(f64(heading))) * horizontal_step
 		distance += step_distance
