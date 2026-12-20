@@ -35,7 +35,8 @@ of the entire ride.
 - **The sky performs too.** Procedural neon ribbons, stars, rays, glow, and tunnel
   rings react independently to bass, mids, highs, onsets, and musical pace.
 - **A real 3D course.** The road climbs, drops, banks, and turns through a cached
-  centerline instead of sliding a straight strip beneath the player.
+  centerline. During a corkscrew, the lanes and camera roll together through
+  upright arches. Left and right stay relative to the road.
 - **One song, one lap.** The whole route is generated up front, shown on the HUD,
   and smoothly closed back onto its starting position and tangent.
 - **Arcade scoring.** Collect matching colors to grow a chain multiplier, clear
@@ -123,7 +124,7 @@ audio file
           │
           ├─ quiet       → climb, cool palette, slower travel
           ├─ energetic   → descent, hot palette, faster travel
-          └─ spectrum    → climbs, drops, slaloms, tunnels, spirals
+          └─ spectrum    → climbs, drops, slaloms, tunnels, spirals, corkscrews
           │
           ▼
    cached closed-loop 3D course

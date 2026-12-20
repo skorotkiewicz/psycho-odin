@@ -8,6 +8,12 @@ sustained energetic mids. Each has distinct curves, banking, width, speed,
 traffic choreography, gates, portals, scenery, hazards, boosts, and powerups.
 Generated maps are cached by audio-content hash.
 
+A `CORKSCREW` rolls the lanes a full turn around the forward direction without
+reversing the road. A `SPIRAL` instead coils the road upward. Fast, active
+drops or slaloms can become corkscrews, with at least four movements between
+starts. The opening, last eight slices and spiral recovery stay upright.
+On the bundled demo, the roll begins at 6.4 s and the spiral at 12.8 s.
+
 Every tenth of a second, local song-relative energy and onset density become a
 `pace` value, with local tempo separating fast rhythmic passages from equally
 loud sustained ones. Pace controls grade, world distance, camera energy, trail

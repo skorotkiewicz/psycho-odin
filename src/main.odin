@@ -90,12 +90,13 @@ run_game :: proc() -> int {
 			if node.feature != 0 do surprises += 1
 		}
 		fmt.printfln(
-			"map: composed %d climbs, %d drops, %d slaloms, %d tunnels, %d spirals, %d traffic, %d gates",
+			"map: composed %d climbs, %d drops, %d slaloms, %d tunnels, %d spirals, %d corkscrews, %d traffic, %d gates",
 			movements[CLIMB],
 			movements[DROP],
 			movements[SLALOM],
 			movements[TUNNEL],
 			movements[SPIRAL],
+			movements[CORKSCREW],
 			traffic,
 			surprises,
 		)
@@ -476,6 +477,8 @@ run_game :: proc() -> int {
 			section_mastery = begin_section_mastery(nodes, 0)
 			overdrive, section_bonus_flash = 0, 0
 			drift_residual, drift_rate, previous_music_time = 0, 0, 0
+			player_lane, steer_lean, pulse, shake = 0, 0, 0, 0
+			mouse_active = false
 			rhythm_push = {}
 			secret_sequence = {}
 			ghost_pilot = false
@@ -595,6 +598,7 @@ run_game :: proc() -> int {
 				"SLALOM",
 				"TUNNEL",
 				"SPIRAL",
+				"CORKSCREW",
 			}
 			rl.DrawText(
 				rl.TextFormat(

@@ -4,7 +4,7 @@ import "core:math"
 
 ROAD_STEP :: f32(5.5)
 TRACK_SECTION_LENGTH :: 64
-TRACK_SECTION_KIND_COUNT :: 5
+TRACK_SECTION_KIND_COUNT :: 6
 TRACK_MIN_SPEED_PERCENT :: f32(52)
 TRACK_SPEED_RANGE_PERCENT :: f32(275)
 TRACK_MAX_SPEED_PERCENT :: TRACK_MIN_SPEED_PERCENT + TRACK_SPEED_RANGE_PERCENT
@@ -46,6 +46,8 @@ DROP :: i32(1)
 SLALOM :: i32(2)
 TUNNEL :: i32(3)
 SPIRAL :: i32(4)
+CORKSCREW :: i32(5)
+ROLL_COOLDOWN :: 4 * TRACK_SECTION_LENGTH
 
 GATE :: i32(1)
 ARCH :: i32(2)
@@ -95,6 +97,7 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 	center_x, center_y, center_z, heading, pitch, distance: f32
 	section, previous_section := CLIMB, CLIMB
 	section_direction: f32 = 1
+	next_roll := TRACK_SECTION_LENGTH
 	for node_i in 0 ..< count {
 		node := &nodes[node_i]
 		section_start := (node_i / TRACK_SECTION_LENGTH) * TRACK_SECTION_LENGTH
@@ -106,12 +109,13 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 				heading = wrapped_angle_delta(heading, 0)
 			}
 			end := min(count, node_i + TRACK_SECTION_LENGTH)
-			bass, mid, high, pace: f32
+			bass, mid, high, pace, activity: f32
 			for look in node_i ..< end {
 				bass += nodes[look].bass
 				mid += nodes[look].mid
 				high += nodes[look].high
 				pace += nodes[look].pace
+				activity += nodes[look].activity
 			}
 			n := f32(max(1, end - node_i))
 			bass, mid, high, pace = bass / n, mid / n, high / n, pace / n
@@ -125,6 +129,14 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 				// A coil without enough recovery road would have to descend abruptly into
 				// the closed-loop seam.
 				section = SLALOM
+			} else if (section == DROP || section == SLALOM) &&
+			   node_i >= next_roll &&
+			   count - end >= 8 &&
+			   pace >= 0.55 &&
+			   activity / n >= 0.20 {
+				// Keep the opening, finish and post-spiral recovery upright.
+				section = CORKSCREW
+				next_roll = node_i + ROLL_COOLDOWN
 			}
 			if node_i == 0 {
 				section_direction = 1
@@ -152,7 +164,11 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 			node.kind = BOOST
 		} else if node.kind == 0 && node.pace > 0.48 && node_i % 5 == 2 && roll < 78 {
 			node.kind = HAZARD
-		} else if node.kind == 0 && node_i % 3 == 0 && roll < 78 && node.mid + node.high > 0.20 {
+		} else if node.kind == 0 &&
+		   node_i > 0 &&
+		   node_i % 3 == 0 &&
+		   roll < 78 &&
+		   node.mid + node.high > 0.20 {
 			node.kind = PICKUP
 			node.beat = 0.20 + min(0.38, node.high * 0.45)
 		}
@@ -170,6 +186,10 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 				f32(math.sin(f64(phase * math.PI))) * (0.42 + node.pace * 0.18) * section_direction
 			pitch_wave = f32(math.sin(f64(phase * math.PI))) * 0.07
 			node.width = 3.9
+		case CORKSCREW:
+			// The twist is around the tangent, not another full circle in yaw.
+			pitch_base *= 0.45
+			node.width = 4.8
 		case DROP:
 			heading_target =
 				f32(math.sin(f64(phase * math.PI))) * (0.54 + node.pace * 0.20) * section_direction

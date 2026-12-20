@@ -221,27 +221,6 @@ unwrap_angle_near :: proc(angle, reference: f32) -> f32 {
 	return reference + wrapped_angle_delta(angle, reference)
 }
 
-road_point :: proc(
-	nodes: []Track_Node,
-	i: int,
-	offset, base_x, base_y, base_z, base_heading: f32,
-) -> rl.Vector3 {
-	node := nodes[clamp(i, 0, len(nodes) - 1)]
-	bank := road_bank(nodes, i)
-	node_cos := f32(math.cos(f64(node.heading)))
-	node_sin := f32(math.sin(f64(node.heading)))
-	world_x := node.curve_x + offset * node_cos
-	world_z := node.curve_z - offset * node_sin
-	dx, dz := world_x - base_x, world_z - base_z
-	base_cos := f32(math.cos(f64(base_heading)))
-	base_sin := f32(math.sin(f64(base_heading)))
-	return {
-		dx * base_cos - dz * base_sin,
-		node.curve_y - base_y - offset * bank,
-		dx * base_sin + dz * base_cos,
-	}
-}
-
 track_sample_indices :: proc(
 	nodes: []Track_Node,
 	node_position: f32,
@@ -263,124 +242,105 @@ track_sample_indices :: proc(
 	return
 }
 
-road_point_sample :: proc(
-	nodes: []Track_Node,
-	node_position, offset, base_x, base_y, base_z, base_heading: f32,
-) -> rl.Vector3 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	center_x := nodes[i].curve_x + (nodes[next_i].curve_x - nodes[i].curve_x) * fraction
-	center_y := nodes[i].curve_y + (nodes[next_i].curve_y - nodes[i].curve_y) * fraction
-	center_z := nodes[i].curve_z + (nodes[next_i].curve_z - nodes[i].curve_z) * fraction
-	heading :=
-		nodes[i].heading + wrapped_angle_delta(nodes[next_i].heading, nodes[i].heading) * fraction
-	bank := road_bank(nodes, i) + (road_bank(nodes, next_i) - road_bank(nodes, i)) * fraction
-	node_cos := f32(math.cos(f64(heading)))
-	node_sin := f32(math.sin(f64(heading)))
-	world_x := center_x + offset * node_cos
-	world_z := center_z - offset * node_sin
-	dx, dz := world_x - base_x, world_z - base_z
-	base_cos := f32(math.cos(f64(base_heading)))
-	base_sin := f32(math.sin(f64(base_heading)))
+// Ease in and out with zero angular velocity at the joins. The entire
+// frame rotates, so objects and the camera share one continuous lane axis.
+corkscrew_angle :: proc(i: int) -> f32 {
+	t := f32(i % TRACK_SECTION_LENGTH) / f32(TRACK_SECTION_LENGTH - 1)
+	return f32(2 * math.PI) * (t * t * (3 - 2 * t))
+}
+
+Road_Frame :: struct {
+	center, side, up, forward: rl.Vector3,
+	width, bank, pace:         f32,
+}
+
+road_frame :: proc(nodes: []Track_Node, i: int) -> Road_Frame {
+	node := nodes[i]
+	yaw := f64(node.heading)
+	pitch := f64(node.pitch)
+	forward := rl.Vector3 {
+		f32(math.sin(yaw) * math.cos(pitch)),
+		f32(math.sin(pitch)),
+		f32(math.cos(yaw) * math.cos(pitch)),
+	}
+	side := rl.Vector3{f32(math.cos(yaw)), 0, -f32(math.sin(yaw))}
+	up := rl.Vector3CrossProduct(forward, side)
+	if node.section == CORKSCREW {
+		roll := -f64(corkscrew_angle(i))
+		side = side * f32(math.cos(roll)) + up * f32(math.sin(roll))
+		up = rl.Vector3CrossProduct(forward, side)
+	}
 	return {
-		dx * base_cos - dz * base_sin,
-		center_y - base_y - offset * bank,
-		dx * base_sin + dz * base_cos,
+		center = {node.curve_x, node.curve_y, node.curve_z},
+		side = side,
+		up = up,
+		forward = forward,
+		width = node.width,
+		bank = road_bank(nodes, i),
+		pace = node.pace,
 	}
 }
 
-width_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	return nodes[i].width + (nodes[next_i].width - nodes[i].width) * fraction
-}
-
-road_center_sample :: proc(
-	nodes: []Track_Node,
-	node_position, base_x, base_y, base_z, base_heading: f32,
-) -> rl.Vector3 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	a := road_point(nodes, i, 0, base_x, base_y, base_z, base_heading)
-	b := road_point(nodes, next_i, 0, base_x, base_y, base_z, base_heading)
+road_sample :: proc(nodes: []Track_Node, position: f32) -> Road_Frame {
+	i, next, t := track_sample_indices(nodes, position)
+	a := road_frame(nodes, i)
+	if t == 0 do return a
+	b := road_frame(nodes, next)
+	// Interpolate vectors, not Euler angles, then restore orthogonality.
+	forward := rl.Vector3Normalize(a.forward + (b.forward - a.forward) * t)
+	side := a.side + (b.side - a.side) * t
+	up := rl.Vector3Normalize(rl.Vector3CrossProduct(forward, side))
 	return {
-		a.x + (b.x - a.x) * fraction,
-		a.y + (b.y - a.y) * fraction,
-		a.z + (b.z - a.z) * fraction,
+		center = a.center + (b.center - a.center) * t,
+		side = rl.Vector3CrossProduct(up, forward),
+		up = up,
+		forward = forward,
+		width = a.width + (b.width - a.width) * t,
+		bank = a.bank + (b.bank - a.bank) * t,
+		pace = a.pace + (b.pace - a.pace) * t,
 	}
 }
 
-road_near_edge_depth :: proc(
-	nodes: []Track_Node,
-	node_position, base_x, base_y, base_z, base_heading: f32,
-) -> f32 {
-	width := width_sample(nodes, node_position)
-	left := road_point_sample(nodes, node_position, -width, base_x, base_y, base_z, base_heading)
-	right := road_point_sample(nodes, node_position, width, base_x, base_y, base_z, base_heading)
-	return min(left.z, right.z)
+local_vector :: proc(base: Road_Frame, v: rl.Vector3) -> rl.Vector3 {
+	return {
+		rl.Vector3DotProduct(v, base.side),
+		rl.Vector3DotProduct(v, base.up),
+		rl.Vector3DotProduct(v, base.forward),
+	}
 }
 
-road_near_sample_position :: proc(
-	nodes: []Track_Node,
-	playhead, base_x, base_y, base_z, base_heading: f32,
-) -> f32 {
+local_road :: proc(base, frame: Road_Frame) -> Road_Frame {
+	local := frame
+	local.center = local_vector(base, frame.center - base.center)
+	local.side = local_vector(base, frame.side)
+	local.up = local_vector(base, frame.up)
+	local.forward = local_vector(base, frame.forward)
+	return local
+}
+
+road_point :: proc(frame: Road_Frame, offset: f32, lift: f32 = 0) -> rl.Vector3 {
+	return frame.center + frame.side * offset + frame.up * (lift - frame.bank * offset)
+}
+
+road_near_edge_depth :: proc(nodes: []Track_Node, position: f32, base: Road_Frame) -> f32 {
+	frame := local_road(base, road_sample(nodes, position))
+	return min(road_point(frame, -frame.width).z, road_point(frame, frame.width).z)
+}
+
+road_near_sample_position :: proc(nodes: []Track_Node, playhead: f32, base: Road_Frame) -> f32 {
 	target_z := CHASE_CAMERA_Z + ROAD_CAMERA_CLEARANCE
 	front_position := playhead
 	for step in 1 ..= 8 {
 		back_position := playhead - f32(step)
-		back_edge_z := road_near_edge_depth(
-			nodes,
-			back_position,
-			base_x,
-			base_y,
-			base_z,
-			base_heading,
-		)
-		if back_edge_z <= target_z {
+		if road_near_edge_depth(nodes, back_position, base) <= target_z {
 			for _ in 0 ..< 12 {
-				middle_position := (back_position + front_position) * 0.5
-				middle_edge_z := road_near_edge_depth(
-					nodes,
-					middle_position,
-					base_x,
-					base_y,
-					base_z,
-					base_heading,
-				)
-				if middle_edge_z <= target_z do back_position = middle_position
-				else do front_position = middle_position
+				middle := (back_position + front_position) * 0.5
+				if road_near_edge_depth(nodes, middle, base) <= target_z do back_position = middle
+				else do front_position = middle
 			}
 			return front_position
 		}
 		front_position = back_position
 	}
 	return front_position
-}
-
-heading_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	return(
-		nodes[i].heading +
-		wrapped_angle_delta(nodes[next_i].heading, nodes[i].heading) * fraction \
-	)
-}
-
-pitch_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	return nodes[i].pitch + (nodes[next_i].pitch - nodes[i].pitch) * fraction
-}
-
-pace_sample :: proc(nodes: []Track_Node, node_position: f32) -> f32 {
-	i, next_i, fraction := track_sample_indices(nodes, node_position)
-	return nodes[i].pace + (nodes[next_i].pace - nodes[i].pace) * fraction
-}
-
-pitch_around :: proc(point: rl.Vector3, pivot_y, pitch: f32) -> rl.Vector3 {
-	c := f32(math.cos(f64(pitch)))
-	s := f32(math.sin(f64(pitch)))
-	dy := point.y - pivot_y
-	return {point.x, pivot_y + dy * c + point.z * s, point.z * c - dy * s}
-}
-
-lift_road_overlay :: proc(point: rl.Vector3, amount: f32) -> rl.Vector3 {
-	result := point
-	result.y += amount
-	return result
 }

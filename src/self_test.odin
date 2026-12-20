@@ -18,23 +18,11 @@ fast_camera_preview_max_y :: proc(nodes: []Track_Node) -> (max_y: f32, sample_co
 	for i in 0 ..< len(nodes) - 1 {
 		for fraction in fractions {
 			playhead := f32(i) + fraction
-			if pace_sample(nodes, playhead) < 0.65 do continue
-			next_i := min(i + 1, len(nodes) - 1)
-			base_x := nodes[i].curve_x + (nodes[next_i].curve_x - nodes[i].curve_x) * fraction
-			base_y := nodes[i].curve_y + (nodes[next_i].curve_y - nodes[i].curve_y) * fraction
-			base_z := nodes[i].curve_z + (nodes[next_i].curve_z - nodes[i].curve_z) * fraction
-			base_heading :=
-				nodes[i].heading + (nodes[next_i].heading - nodes[i].heading) * fraction
+			base := road_sample(nodes, playhead)
+			if base.pace < 0.65 do continue
 			camera := ride_camera(nodes, i, fraction, 0, 0, 0, 0, {})
 			for lookahead in lookaheads {
-				preview := road_center_sample(
-					nodes,
-					playhead + lookahead,
-					base_x,
-					base_y,
-					base_z,
-					base_heading,
-				)
+				preview := local_road(base, road_sample(nodes, playhead + lookahead)).center
 				screen := rl.GetWorldToScreenEx(
 					preview,
 					camera,
@@ -56,7 +44,7 @@ fast_camera_min_y :: proc(nodes: []Track_Node) -> (min_y: f32, sample_count: int
 	lanes := [3]f32{-1, 0, 1}
 	for i in 0 ..< len(nodes) - 1 {
 		for fraction in fractions {
-			if pace_sample(nodes, f32(i) + fraction) < 0.65 do continue
+			if road_sample(nodes, f32(i) + fraction).pace < 0.65 do continue
 			for lane in lanes {
 				camera := ride_camera(nodes, i, fraction, lane, 0, 0, -0.18, {})
 				min_y = min(min_y, camera.position.y)
@@ -104,7 +92,48 @@ test_spiral_joins :: proc() {
 	}
 }
 
+test_corkscrew :: proc() {
+	nodes := make([]Track_Node, TRACK_SECTION_LENGTH * 6)
+	defer delete(nodes)
+	for &node in nodes {
+		node.bass, node.mid, node.activity, node.pace = 0.8, 0.2, 0.6, 0.8
+	}
+	compose_track(nodes, 42)
+	start := TRACK_SECTION_LENGTH
+	assert(nodes[0].section == DROP && nodes[start].section == CORKSCREW)
+	assert(nodes[2 * start].section == DROP && nodes[5 * start].section == DROP)
+	previous := road_frame(nodes, start)
+	assert(previous.up.y > 0.9)
+	for j in 1 ..= 4 * (TRACK_SECTION_LENGTH - 1) {
+		position := f32(start) + f32(j) * 0.25
+		frame := road_sample(nodes, position)
+		assert(rl.Vector3DotProduct(frame.side, previous.side) > 0.99, "lane axis must not flip")
+		assert(rl.Vector3DotProduct(frame.forward, previous.forward) > 0.99, "keep moving forward")
+		assert(abs(rl.Vector3DotProduct(frame.forward, frame.up)) < 0.001)
+		if j == 2 * (TRACK_SECTION_LENGTH - 1) do assert(frame.up.y < -0.9)
+		// Lane direction must also hold in screen space, not only on the 3D road.
+		camera := ride_camera(nodes, int(position), position - f32(int(position)), 0, 0, 0, 0, {})
+		road := local_road(frame, road_sample(nodes, position + 2))
+		left := rl.GetWorldToScreenEx(
+			road_point(road, lane_position(road.width, 1)),
+			camera,
+			CAMERA_TEST_WIDTH,
+			CAMERA_TEST_HEIGHT,
+		)
+		right := rl.GetWorldToScreenEx(
+			road_point(road, lane_position(road.width, -1)),
+			camera,
+			CAMERA_TEST_WIDTH,
+			CAMERA_TEST_HEIGHT,
+		)
+		assert(left.x < right.x && left.x > 0 && right.x < CAMERA_TEST_WIDTH)
+		previous = frame
+	}
+	assert(previous.up.y > 0.9)
+}
+
 test_track_and_geometry :: proc() {
+	test_corkscrew()
 	test_spiral_joins()
 	assert(track_section_for_music(0.1, 0.1, 0.05, 0.2) == CLIMB)
 	assert(track_section_for_music(0.5, 0.2, 0.1, 0.6) == DROP)
@@ -298,12 +327,13 @@ test_track_and_geometry :: proc() {
 		sections += {int(node.section)}
 	}
 	fmt.printfln(
-		"self-test: movement kinds climb=%v drop=%v slalom=%v tunnel=%v spiral=%v",
+		"self-test: movement kinds climb=%v drop=%v slalom=%v tunnel=%v spiral=%v corkscrew=%v",
 		int(CLIMB) in sections,
 		int(DROP) in sections,
 		int(SLALOM) in sections,
 		int(TUNNEL) in sections,
 		int(SPIRAL) in sections,
+		int(CORKSCREW) in sections,
 	)
 	fixture_spiral_start := TRACK_SECTION_LENGTH * 2
 	fixture_spiral_end := fixture_spiral_start + TRACK_SECTION_LENGTH - 1
@@ -374,37 +404,14 @@ test_track_and_geometry :: proc() {
 	)
 	assert(max_pitch > 0.10 && min_pitch < -0.10, "road must make visible climbs and drops")
 	probe_i := len(nodes) / 2
-	probe := nodes[probe_i]
-	probe_left := road_point(
-		nodes,
-		probe_i,
-		-probe.width,
-		probe.curve_x,
-		probe.curve_y,
-		probe.curve_z,
-		probe.heading,
-	)
-	probe_right := road_point(
-		nodes,
-		probe_i,
-		probe.width,
-		probe.curve_x,
-		probe.curve_y,
-		probe.curve_z,
-		probe.heading,
-	)
+	probe := road_frame(nodes, probe_i)
+	local_probe := local_road(probe, probe)
+	probe_left := road_point(local_probe, -probe.width)
+	probe_right := road_point(local_probe, probe.width)
 	assert(abs(probe_left.x + probe.width) < 0.01 && abs(probe_left.z) < 0.01)
 	assert(abs(probe_right.x - probe.width) < 0.01 && abs(probe_right.z) < 0.01)
 	future_i := min(len(nodes) - 1, probe_i + 10)
-	future_center := road_point(
-		nodes,
-		future_i,
-		0,
-		probe.curve_x,
-		probe.curve_y,
-		probe.curve_z,
-		probe.heading,
-	)
+	future_center := local_road(probe, road_frame(nodes, future_i)).center
 	assert(
 		future_center.z > 1,
 		"future cached centerline must remain ahead in the local tangent frame",
@@ -416,48 +423,14 @@ test_track_and_geometry :: proc() {
 	near_test_fractions := [5]f32{0, 0.2, 0.5, 0.8, 0.95}
 	for i in 0 ..< len(nodes) - 1 {
 		for fraction in near_test_fractions {
-			base_x := nodes[i].curve_x + (nodes[i + 1].curve_x - nodes[i].curve_x) * fraction
-			base_y := nodes[i].curve_y + (nodes[i + 1].curve_y - nodes[i].curve_y) * fraction
-			base_z := nodes[i].curve_z + (nodes[i + 1].curve_z - nodes[i].curve_z) * fraction
-			base_heading := nodes[i].heading + (nodes[i + 1].heading - nodes[i].heading) * fraction
-			uncropped_center := road_point(nodes, i, 0, base_x, base_y, base_z, base_heading)
 			playhead := f32(i) + fraction
-			sample_position := road_near_sample_position(
-				nodes,
-				playhead,
-				base_x,
-				base_y,
-				base_z,
-				base_heading,
-			)
-			sample_width := width_sample(nodes, sample_position)
-			cropped_center := road_point_sample(
-				nodes,
-				sample_position,
-				0,
-				base_x,
-				base_y,
-				base_z,
-				base_heading,
-			)
-			cropped_left := road_point_sample(
-				nodes,
-				sample_position,
-				-sample_width,
-				base_x,
-				base_y,
-				base_z,
-				base_heading,
-			)
-			cropped_right := road_point_sample(
-				nodes,
-				sample_position,
-				sample_width,
-				base_x,
-				base_y,
-				base_z,
-				base_heading,
-			)
+			base := road_sample(nodes, playhead)
+			uncropped_center := local_road(base, road_frame(nodes, i)).center
+			sample_position := road_near_sample_position(nodes, playhead, base)
+			cropped := local_road(base, road_sample(nodes, sample_position))
+			cropped_center := cropped.center
+			cropped_left := road_point(cropped, -cropped.width)
+			cropped_right := road_point(cropped, cropped.width)
 			if uncropped_center.z < worst_uncropped_z {
 				worst_uncropped_z = uncropped_center.z
 				worst_near_i = i
@@ -484,22 +457,8 @@ test_track_and_geometry :: proc() {
 		"the first visible road edge must extend behind the player and fill the foreground",
 	)
 	sample_boundary := f32(probe_i + 10)
-	preview_before := road_center_sample(
-		nodes,
-		sample_boundary + 0.999,
-		probe.curve_x,
-		probe.curve_y,
-		probe.curve_z,
-		probe.heading,
-	)
-	preview_after := road_center_sample(
-		nodes,
-		sample_boundary + 1.001,
-		probe.curve_x,
-		probe.curve_y,
-		probe.curve_z,
-		probe.heading,
-	)
+	preview_before := road_sample(nodes, sample_boundary + 0.999).center
+	preview_after := road_sample(nodes, sample_boundary + 1.001).center
 	preview_dx := preview_after.x - preview_before.x
 	preview_dy := preview_after.y - preview_before.y
 	preview_dz := preview_after.z - preview_before.z
@@ -511,22 +470,8 @@ test_track_and_geometry :: proc() {
 	fmt.printfln("self-test: camera preview cache-boundary jump %.3f", preview_jump)
 	assert(preview_jump < 0.10, "camera preview must move continuously across cached audio slices")
 	loop_span := f32(len(nodes) - 1)
-	seam_preview_before := road_center_sample(
-		nodes,
-		loop_span - 0.001,
-		first.curve_x,
-		first.curve_y,
-		first.curve_z,
-		first.heading,
-	)
-	seam_preview_after := road_center_sample(
-		nodes,
-		loop_span + 0.001,
-		first.curve_x,
-		first.curve_y,
-		first.curve_z,
-		first.heading,
-	)
+	seam_preview_before := road_sample(nodes, loop_span - 0.001).center
+	seam_preview_after := road_sample(nodes, loop_span + 0.001).center
 	seam_preview_dx := seam_preview_after.x - seam_preview_before.x
 	seam_preview_dy := seam_preview_after.y - seam_preview_before.y
 	seam_preview_dz := seam_preview_after.z - seam_preview_before.z
@@ -1207,12 +1152,9 @@ test_analysis_dynamics :: proc() {
 		dive2[i].pace = 1
 	}
 	dcam := ride_camera(dive2, 50, 0, 0, 0, 0, 0, {})
-	dbase_x := dive2[50].curve_x
-	dbase_y := dive2[50].curve_y
-	dbase_z := dive2[50].curve_z
-	dbase_h := dive2[50].heading
-	dnear := road_center_sample(dive2, 50, dbase_x, dbase_y, dbase_z, dbase_h)
-	dfar := road_center_sample(dive2, 100, dbase_x, dbase_y, dbase_z, dbase_h)
+	dbase := road_frame(dive2, 50)
+	dnear := local_road(dbase, dbase).center
+	dfar := local_road(dbase, road_frame(dive2, 100)).center
 	dnear_s := rl.GetWorldToScreenEx(dnear, dcam, CAMERA_TEST_WIDTH, CAMERA_TEST_HEIGHT)
 	dfar_s := rl.GetWorldToScreenEx(dfar, dcam, CAMERA_TEST_WIDTH, CAMERA_TEST_HEIGHT)
 	fmt.printfln(
@@ -1231,7 +1173,7 @@ test_analysis_dynamics :: proc() {
 }
 
 test_map_cache :: proc() {
-	assert(MAP_VERSION == 5, "regenerate courses with corrected spiral geometry")
+	assert(MAP_VERSION == 6, "regenerate courses with corkscrews")
 	nodes := [3]Track_Node {
 		{curve_z = 1.25, heading = 0.1, pitch = -0.2, lane = -1, width = 4, distance = 0},
 		{curve_z = 3.50, heading = 0.2, pitch = 0.3, lane = 0, width = 4, distance = 3},
