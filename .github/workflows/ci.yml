@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ODIN_VERSION: dev-2026-07a
+  ODIN_SHA256: 32a7678abc66f1af7353abb5b0b5da47d94b7e663f6d250df29bc9117e864c10
+
+jobs:
+  verify:
+    name: Lint, build, and self-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install linker and X11 headers
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang libx11-dev
+
+      - name: Install pinned Odin
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/odin.tar.gz"
+          root="$RUNNER_TEMP/odin"
+          url="https://github.com/odin-lang/Odin/releases/download/$ODIN_VERSION/odin-linux-amd64-$ODIN_VERSION.tar.gz"
+
+          curl --fail --location --retry 3 --output "$archive" "$url"
+          actual="$(sha256sum "$archive" | awk '{print $1}')"
+          if [[ "$actual" != "$ODIN_SHA256" ]]; then
+            echo "Odin archive checksum mismatch: expected $ODIN_SHA256, got $actual" >&2
+            exit 1
+          fi
+
+          mkdir -p "$root"
+          tar -xzf "$archive" --strip-components=1 -C "$root"
+          chmod +x "$root/odin"
+          echo "$root" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: odin version
+
+      - name: Lint and vet
+        run: |
+          odin check src \
+            -vet \
+            -vet-tabs \
+            -vet-style \
+            -vet-semicolon \
+            -strict-style \
+            -warnings-as-errors
+
+      - name: Debug build
+        run: odin build src -out:psycho -debug -o:none
+
+      - name: Verify version
+        run: |
+          test -s VERSION
+          ./psycho --version
+
+      - name: Run deterministic self-test
+        run: ./psycho --self-test

@@ -4,7 +4,7 @@ import "core:math"
 
 ROAD_STEP :: f32(5.5)
 TRACK_SECTION_LENGTH :: 64
-TRACK_SECTION_KIND_COUNT :: 6
+TRACK_SECTION_KIND_COUNT :: 8
 TRACK_MIN_SPEED_PERCENT :: f32(52)
 TRACK_SPEED_RANGE_PERCENT :: f32(275)
 TRACK_MAX_SPEED_PERCENT :: TRACK_MIN_SPEED_PERCENT + TRACK_SPEED_RANGE_PERCENT
@@ -47,6 +47,13 @@ SLALOM :: i32(2)
 TUNNEL :: i32(3)
 SPIRAL :: i32(4)
 CORKSCREW :: i32(5)
+WAVE :: i32(6)
+INVERSION :: i32(7)
+
+is_roll :: proc(section: i32) -> bool {
+	return section == CORKSCREW || section == INVERSION
+}
+
 ROLL_COOLDOWN :: 4 * TRACK_SECTION_LENGTH
 
 GATE :: i32(1)
@@ -98,6 +105,7 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 	section, previous_section := CLIMB, CLIMB
 	section_direction: f32 = 1
 	next_roll := TRACK_SECTION_LENGTH
+	hold_roll := false
 	for node_i in 0 ..< count {
 		node := &nodes[node_i]
 		section_start := (node_i / TRACK_SECTION_LENGTH) * TRACK_SECTION_LENGTH
@@ -135,8 +143,15 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 			   pace >= 0.55 &&
 			   activity / n >= 0.20 {
 				// Keep the opening, finish and post-spiral recovery upright.
-				section = CORKSCREW
+				section = INVERSION if hold_roll else CORKSCREW
+				hold_roll = !hold_roll
 				next_roll = node_i + ROLL_COOLDOWN
+			} else if section == CLIMB &&
+			   node_i > 0 &&
+			   count - end >= 8 &&
+			   activity / n >= 0.10 &&
+			   previous_section != WAVE {
+				section = WAVE
 			}
 			if node_i == 0 {
 				section_direction = 1
@@ -186,7 +201,14 @@ compose_track :: proc(nodes: []Track_Node, song_seed: u32, speed_limit: int = -1
 				f32(math.sin(f64(phase * math.PI))) * (0.42 + node.pace * 0.18) * section_direction
 			pitch_wave = f32(math.sin(f64(phase * math.PI))) * 0.07
 			node.width = 3.9
-		case CORKSCREW:
+		case WAVE:
+			// One long swell with level approach and departure. Keep pace in
+			// charge of forward travel, including when speed is capped.
+			heading_target = f32(math.sin(f64(phase * math.PI))) * 0.24 * section_direction
+			pitch_base *= 0.22
+			pitch_wave = f32(math.sin(f64(phase * 2 * math.PI))) * 0.24
+			node.width = 4.15
+		case CORKSCREW, INVERSION:
 			// The twist is around the tangent, not another full circle in yaw.
 			pitch_base *= 0.45
 			node.width = 4.8

@@ -90,13 +90,15 @@ run_game :: proc() -> int {
 			if node.feature != 0 do surprises += 1
 		}
 		fmt.printfln(
-			"map: composed %d climbs, %d drops, %d slaloms, %d tunnels, %d spirals, %d corkscrews, %d traffic, %d gates",
+			"map: composed %d climbs, %d drops, %d slaloms, %d tunnels, %d spirals, %d corkscrews, %d waves, %d inversions, %d traffic, %d gates",
 			movements[CLIMB],
 			movements[DROP],
 			movements[SLALOM],
 			movements[TUNNEL],
 			movements[SPIRAL],
 			movements[CORKSCREW],
+			movements[WAVE],
+			movements[INVERSION],
 			traffic,
 			surprises,
 		)
@@ -113,9 +115,11 @@ run_game :: proc() -> int {
 	}
 	personal_bests := load_personal_bests(song_id, audio_path)
 	map_bounds := calculate_course_map_bounds(nodes)
+	cues := find_drops(nodes)
+	defer delete(cues)
 
 	rl.SetConfigFlags({.MSAA_4X_HINT, .VSYNC_HINT, .WINDOW_RESIZABLE})
-	rl.InitWindow(1280, 720, "PSYCHO // sound ride")
+	rl.InitWindow(1280, 720, "PSYCHO — Ride the music. Lose reality.")
 	defer rl.CloseWindow()
 	rl.SetWindowMinSize(800, 600)
 	cursor_hidden := false
@@ -175,6 +179,8 @@ run_game :: proc() -> int {
 	hud_mode: Hud_Mode = .FULL
 	last_index := -1
 	score, streak, best_streak, color_chain, crashes: int
+	psycho_remaining: int
+	psycho_glow: f32
 	perfect_sections, last_section_bonus, drift_total: int
 	last_tone: i32
 	last_tone = -1
@@ -353,6 +359,7 @@ run_game :: proc() -> int {
 				rhythm_impulse = max(rhythm_impulse, node_impulse)
 				echo_beat_strength = max(echo_beat_strength, rhythm_impulse)
 				aligned := lane_aligned(player_lane, node.lane)
+				collected := false
 				if node.kind == PICKUP {
 					echo_aligned := ship_echo_collects_node(
 						node,
@@ -369,9 +376,7 @@ run_game :: proc() -> int {
 						if node.tone == last_tone do color_chain += 1
 						else do color_chain = 1
 						last_tone = node.tone
-						multiplier := max(1, min(8, streak / 3 + color_chain))
-						if overdrive > 0 do multiplier *= 2
-						score += int(120 * node.beat + 25) * multiplier
+						collected = true
 						best_streak = max(best_streak, streak)
 						pulse = 1
 						audio_fx_trigger_tingle()
@@ -406,6 +411,16 @@ run_game :: proc() -> int {
 					score += 500
 					pulse = 1
 					audio_fx_trigger_tingle()
+				}
+				psycho_remaining = psycho_step(psycho_remaining, streak, node)
+				if collected {
+					multiplier := pickup_multiplier(
+						streak,
+						color_chain,
+						overdrive > 0,
+						psycho_remaining > 0,
+					)
+					score += int(120 * node.beat + 25) * multiplier
 				}
 			}
 			last_index = current
@@ -476,6 +491,7 @@ run_game :: proc() -> int {
 			shield = 3
 			section_mastery = begin_section_mastery(nodes, 0)
 			overdrive, section_bonus_flash = 0, 0
+			psycho_remaining, psycho_glow = 0, 0
 			drift_residual, drift_rate, previous_music_time = 0, 0, 0
 			player_lane, steer_lean, pulse, shake = 0, 0, 0, 0
 			mouse_active = false
@@ -514,20 +530,36 @@ run_game :: proc() -> int {
 			),
 			push = rhythm_push_visual(rhythm_push, visual_amount),
 		}
+		fx := visual_score(
+			nodes,
+			cues[:],
+			current,
+			fraction,
+			song_id,
+			config,
+			visual_amount if visual_fx else 0,
+		)
+		if !paused {
+			if psycho_remaining > 0 do psycho_glow = min(1, psycho_glow + dt * 2.5)
+			else do psycho_glow = max(0, psycho_glow - dt * 1.4)
+		}
+		if !config.reduced_motion do fx.psycho = psycho_glow * fx.strength
+		if config.reduced_motion do rhythm = {}
 		rl.BeginTextureMode(scene)
 		rl.ClearBackground(rl.BLACK)
 		draw_music_background(
 			scene.texture.width,
 			scene.texture.height,
-			time_played,
+			0 if config.reduced_motion else time_played,
 			nodes[current].bass,
 			nodes[current].mid,
 			nodes[current].high,
-			nodes[current].onset * (1 - fraction),
+			0 if config.reduced_motion else nodes[current].onset * (1 - fraction),
 			pace_now,
-			pulse,
-			visual_amount,
+			0 if config.reduced_motion else pulse,
+			0 if config.reduced_motion else visual_amount,
 		)
+		draw_visual_sky(scene.texture.width, scene.texture.height, pace_now, fx)
 		draw_ride(
 			nodes,
 			current,
@@ -535,31 +567,37 @@ run_game :: proc() -> int {
 			player_lane,
 			steer_lean,
 			pulse,
-			shake,
+			0 if config.reduced_motion else shake,
 			rhythm,
 			overdrive,
+			fx,
 		)
 		rl.EndTextureMode()
 
-		shader_time := f32(rl.GetTime())
+		shader_time := time_played
 		rl.SetShaderValue(shader, time_loc, &shader_time, .FLOAT)
 		visual_energy := clamp(energy * 0.35 + pace_now * 0.75, 0, 1)
 		rl.SetShaderValue(shader, energy_loc, &visual_energy, .FLOAT)
 		rl.SetShaderValue(shader, pulse_loc, &pulse, .FLOAT)
-		visual_power := min(1, visual_amount + overdrive * 0.035)
+		visual_power := min(1, visual_amount * (1 + overdrive * 0.035 + fx.psycho * 0.6))
 		rl.SetShaderValue(shader, amount_loc, &visual_power, .FLOAT)
 		source := rl.Rectangle{0, 0, f32(scene.texture.width), -f32(scene.texture.height)}
 		destination := rl.Rectangle{0, 0, f32(w), f32(h)}
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.BLACK)
-		if visual_fx && rl.IsShaderValid(shader) do rl.BeginShaderMode(shader)
+		use_shader :=
+			visual_fx && visual_power > 0 && !config.reduced_motion && rl.IsShaderValid(shader)
+		if use_shader do rl.BeginShaderMode(shader)
 		rl.DrawTexturePro(scene.texture, source, destination, {}, 0, rl.WHITE)
-		if visual_fx && rl.IsShaderValid(shader) do rl.EndShaderMode()
+		if use_shader do rl.EndShaderMode()
 
 		overlays := overlay_visibility(hud_mode, finished)
 		if overlays.ride_hud {
 			rl.DrawRectangle(22, 20, 470, 92, rl.Color{2, 4, 16, 205})
 			rl.DrawText("PSYCHO", 36, 30, 32, rl.Color{255, 80, 210, 255})
+			if psycho_remaining > 0 {
+				rl.DrawText("MODE  x2", 190, 35, 23, rl.Color{70, 255, 227, 255})
+			}
 			rl.DrawText(
 				rl.TextFormat("SCORE %08d   STREAK x%d   CHAIN x%d", score, streak, color_chain),
 				36,
@@ -599,6 +637,8 @@ run_game :: proc() -> int {
 				"TUNNEL",
 				"SPIRAL",
 				"CORKSCREW",
+				"WAVE",
+				"INVERSION",
 			}
 			rl.DrawText(
 				rl.TextFormat(
@@ -687,6 +727,14 @@ run_game :: proc() -> int {
 		if paused {
 			rl.DrawRectangle(0, 0, w, h, rl.Color{0, 0, 0, 130})
 			rl.DrawText("PAUSED", w / 2 - 88, h / 2 - 25, 42, rl.WHITE)
+			motto: cstring = "Ride the music. Lose reality."
+			rl.DrawText(
+				motto,
+				(w - rl.MeasureText(motto, 20)) / 2,
+				h / 2 + 30,
+				20,
+				rl.Color{114, 229, 255, 255},
+			)
 		}
 		if overlays.results {
 			rl.DrawRectangle(0, 0, w, h, rl.Color{0, 0, 0, 185})
@@ -702,7 +750,8 @@ run_game :: proc() -> int {
 				panel_height,
 				rl.Color{75, 220, 255, 220},
 			)
-			title: cstring = "RIDE COMPLETE"
+			title: cstring = "REALITY RESTORED."
+			if crashes == 0 && perfect_sections > 0 && perfect_sections == (len(nodes) + TRACK_SECTION_LENGTH - 1) / TRACK_SECTION_LENGTH do title = "REALITY IS OPTIONAL."
 			rl.DrawText(
 				title,
 				w / 2 - rl.MeasureText(title, 44) / 2,

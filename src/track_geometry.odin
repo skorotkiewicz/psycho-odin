@@ -281,7 +281,16 @@ track_sample_indices :: proc(
 
 // Ease in and out with zero angular velocity at the joins. The entire
 // frame rotates, so objects and the camera share one continuous lane axis.
-corkscrew_angle :: proc(i: int) -> f32 {
+roll_angle :: proc(i: int, section: i32) -> f32 {
+	if section == INVERSION {
+		// Two 2.4 s half-turns separated by 1.5 s upside down. Both
+		// halves reach zero angular velocity at the hold and at the joins.
+		local := i % TRACK_SECTION_LENGTH
+		second := local >= TRACK_SECTION_LENGTH / 2
+		t := min(1, f32(min(local, TRACK_SECTION_LENGTH - 1 - local)) / 24)
+		angle := f32(math.PI) * t * t * (3 - 2 * t)
+		return f32(2 * math.PI) - angle if second else angle
+	}
 	t := f32(i % TRACK_SECTION_LENGTH) / f32(TRACK_SECTION_LENGTH - 1)
 	return f32(2 * math.PI) * (t * t * (3 - 2 * t))
 }
@@ -306,8 +315,8 @@ road_frame :: proc(nodes: []Track_Node, i: int) -> Road_Frame {
 	}
 	side := rl.Vector3{f32(math.cos(yaw)), 0, -f32(math.sin(yaw))}
 	up := rl.Vector3CrossProduct(forward, side)
-	if node.section == CORKSCREW {
-		roll := -f64(corkscrew_angle(i))
+	if is_roll(node.section) {
+		roll := -f64(roll_angle(i, node.section))
 		side = side * f32(math.cos(roll)) + up * f32(math.sin(roll))
 		up = rl.Vector3CrossProduct(forward, side)
 	}

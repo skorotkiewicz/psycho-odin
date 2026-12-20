@@ -1204,7 +1204,7 @@ test_analysis_dynamics :: proc() {
 }
 
 test_map_cache :: proc() {
-	assert(MAP_VERSION == 7, "regenerate courses with rounded crests and width transitions")
+	assert(MAP_VERSION == 8, "regenerate courses with waves and held inversions")
 	nodes := [3]Track_Node {
 		{curve_z = 1.25, heading = 0.1, pitch = -0.2, lane = -1, width = 4, distance = 0},
 		{curve_z = 3.50, heading = 0.2, pitch = 0.3, lane = 0, width = 4, distance = 3},
@@ -1259,12 +1259,80 @@ test_map_cache :: proc() {
 }
 
 self_test :: proc() {
-	fmt.println("self-test: starting 6 groups")
+	fmt.println("self-test: starting 7 groups")
 	test_audio_fx()
+	test_visual_score()
 	test_track_and_geometry()
 	test_gameplay_and_rendering()
 	test_config_and_speed()
 	test_analysis_dynamics()
 	test_map_cache()
 	fmt.println("self-test: ok")
+}
+
+test_visual_score :: proc() {
+	config := default_game_config()
+	assert(config.kaleidoscope && config.shockwaves && !config.reduced_motion)
+	quiet := parse_game_config("kaleidoscope = false\nshockwaves = false\nreduced_motion = true")
+	assert(!quiet.kaleidoscope && !quiet.shockwaves && quiet.reduced_motion)
+	// Isolated kicks shouldn't trigger a drop; sustained changes with the
+	// same transient should. The second event exercises the cue lookup.
+	slices: [120]Track_Node
+	loud := Track_Node {
+		bass     = 0.75,
+		energy   = 0.85,
+		activity = 0.6,
+		pace     = 0.68,
+		beat     = 0.95,
+	}
+	slices[24] = loud
+	isolated := find_drops(slices[:])
+	defer delete(isolated)
+	assert(len(isolated) == 0)
+	for start in ([?]int{24, 84}) {
+		for i in start ..< start + 16 do slices[i] = loud
+	}
+	cues := find_drops(slices[:])
+	defer delete(cues)
+	assert(len(cues) == 2 && cues[0].index == 24 && cues[1].index == 84)
+	before := visual_score(slices[:], cues[:], 21, 0.5, 123, config, 1)
+	impact := visual_score(slices[:], cues[:], 26, 0, 123, config, 1)
+	assert(before.build > 0.8 && before.release == 0)
+	assert(impact.build == 0 && impact.release > 0.75)
+	assert(visual_score(slices[:], cues[:], 86, 0, 123, config, 1).release == impact.release)
+	assert(visual_score(slices[:], cues[:], 119, 0, 123, config, 1).strength == 0)
+	assert(visual_score(slices[:], cues[:], 26, 0, 123, config, 0) == Visual_Score{})
+	reduced := visual_score(slices[:], cues[:], 26, 0, 123, quiet, 1)
+	assert(reduced.reduced && reduced.release == 0 && reduced.kick == 0 && reduced.accent == 0)
+	assert(psycho_step(0, PSYCHO_STREAK - 1, loud) == 0)
+	active := psycho_step(0, PSYCHO_STREAK, loud)
+	assert(active == PSYCHO_SUSTAIN && psycho_step(active, 0, loud) == 0)
+	assert(psycho_step(active, PSYCHO_STREAK, {}) == active - 1)
+	assert(psycho_step(1, PSYCHO_STREAK, {}) == 0)
+	base := pickup_multiplier(10, 3, false, false)
+	assert(base == 6 && pickup_multiplier(10, 3, false, true) == base * 2)
+	assert(pickup_multiplier(10, 3, true, true) == base * 4)
+	// The first twist stays a corkscrew. A later one holds the inverted
+	// pose through the middle, then rejoins upright before the next section.
+	nodes := make([]Track_Node, 8 * TRACK_SECTION_LENGTH)
+	defer delete(nodes)
+	for &node in nodes do node = loud
+	for &node in nodes[3 * TRACK_SECTION_LENGTH:4 * TRACK_SECTION_LENGTH] {
+		node.pace = 0.23
+		node.activity = 0.2
+	}
+	compose_track(nodes, 91)
+	assert(nodes[TRACK_SECTION_LENGTH].section == CORKSCREW)
+	assert(nodes[3 * TRACK_SECTION_LENGTH].section == WAVE)
+	start := 5 * TRACK_SECTION_LENGTH
+	assert(nodes[start].section == INVERSION && map_nodes_valid(nodes))
+	assert(road_frame(nodes, start).up.y > 0.9)
+	for j in 24 ..= 39 do assert(road_frame(nodes, start + j).up.y < -0.9)
+	assert(road_frame(nodes, start + 63).up.y > 0.9)
+	for i in start ..< start + 64 {
+		assert(
+			rl.Vector3DotProduct(road_frame(nodes, i).side, road_frame(nodes, i + 1).side) > 0.95,
+		)
+	}
+	fmt.println("self-test: visual score, new movements and PSYCHO mode ok")
 }

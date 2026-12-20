@@ -2,6 +2,7 @@ package main
 
 import "core:math"
 import rl "vendor:raylib"
+import rlgl "vendor:raylib/rlgl"
 
 street_bulb_radius :: proc(rhythm_pulse: f32) -> f32 {
 	return 0.60 + clamp(rhythm_pulse, 0, 1) * 0.40
@@ -216,7 +217,7 @@ void main() {
     float radius = length(p);
     float wave = sin(fragTexCoord.y*19.0 + time*1.3) * 0.0035 * amount * (0.25 + energy);
     vec2 uv = fragTexCoord + vec2(wave + p.y*p.x*0.018*amount, sin(radius*28.0-time)*0.0015*amount);
-    float split = (0.0015 + pulse*0.0045) * amount;
+    float split = (0.0015 + pulse*0.0045) * amount * smoothstep(0.12, 0.48, radius);
     vec3 color;
     color.r = texture(texture0, uv + vec2(split, 0.0)).r;
     color.g = texture(texture0, uv).g;
@@ -297,8 +298,8 @@ ride_camera :: proc(
 
 // The open arch stays upright relative to the landscape. Its two bright
 // tips give the player a reference as the lanes roll around the tangent.
-draw_roll_arch :: proc(frame: Road_Frame, index: int, pulse: f32) {
-	angle := f64(corkscrew_angle(index))
+draw_roll_arch :: proc(frame: Road_Frame, index: int, section: i32, pulse: f32) {
+	angle := f64(roll_angle(index, section))
 	side := frame.side * f32(math.cos(angle)) + frame.up * f32(math.sin(angle))
 	up := rl.Vector3CrossProduct(frame.forward, side)
 	radius := frame.width * 2.1
@@ -313,7 +314,7 @@ draw_roll_arch :: proc(frame: Road_Frame, index: int, pulse: f32) {
 	}
 }
 
-draw_road_strip :: proc(near, far: Road_Frame, node: Track_Node, marked: bool) {
+draw_road_strip :: proc(near, far: Road_Frame, node: Track_Node, marked: bool, rail_light: f32) {
 	near_width, far_width := near.width, far.width
 	left := road_point(near, -near_width)
 	right := road_point(near, near_width)
@@ -338,8 +339,12 @@ draw_road_strip :: proc(near, far: Road_Frame, node: Track_Node, marked: bool) {
 	}
 
 	rail_color := pace_color(node.pace, 0.78 + node.pace * 0.2, 245)
-	rl.DrawCylinderEx(left, next_left, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
-	rl.DrawCylinderEx(right, next_right, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
+	if rail_light > 0 {
+		rail_color = rl.ColorLerp(rail_color, rl.WHITE, rail_light)
+	}
+	thickness := 0.045 + 0.06 * rail_light
+	rl.DrawCylinderEx(left, next_left, thickness + node.pace * 0.025, thickness, 5, rail_color)
+	rl.DrawCylinderEx(right, next_right, thickness + node.pace * 0.025, thickness, 5, rail_color)
 	if marked {
 		for lane_mark in -1 ..= 1 {
 			if lane_mark == 0 do continue
@@ -360,6 +365,7 @@ draw_ride :: proc(
 	fraction, player_lane, steer_lean, pulse, shake: f32,
 	rhythm: Rhythm_Motion,
 	overdrive: f32,
+	fx: Visual_Score,
 ) {
 	playhead := f32(current) + fraction
 	base := road_sample(nodes, playhead)
@@ -380,6 +386,11 @@ draw_ride :: proc(
 		rhythm,
 	)
 	rl.BeginMode3D(camera)
+	if fx.strength > 0 {
+		rlgl.DisableDepthTest()
+		draw_environment(nodes, playhead, base, fx)
+		rlgl.EnableDepthTest()
+	}
 
 	closed_track := track_is_closed(nodes)
 	unique_nodes := len(nodes)
@@ -399,6 +410,8 @@ draw_ride :: proc(
 		far_position := f32(current + course_segment + 1)
 		if is_rear_skirt do far_position = playhead
 		far := local_road(base, road_sample(nodes, far_position))
+		kick_wave := max(0, 1 - abs(far_position - playhead - fx.kick_age * 27) / 3)
+		rail_light := fx.strength * min(1, fx.build + fx.release + kick_wave * fx.kick * 2)
 		// Keep subdivision points fixed to the song, not the moving playhead.
 		// Only the surface is subdivided; traffic and scenery stay on their slice.
 		steps := 1
@@ -413,10 +426,10 @@ draw_ride :: proc(
 				continue
 			}
 			middle := local_road(base, road_sample(nodes, position))
-			draw_road_strip(near, middle, node, i % 2 == 0)
+			draw_road_strip(near, middle, node, i % 2 == 0, rail_light)
 			near = middle
 		}
-		draw_road_strip(near, far, node, i % 2 == 0)
+		draw_road_strip(near, far, node, i % 2 == 0, rail_light)
 		far_width := far.width
 		// Keep scenery anchored to a fixed slice, not the moving front of the skirt.
 		if is_rear_skirt {
@@ -459,10 +472,10 @@ draw_ride :: proc(
 				rl.DrawCylinderEx(top - far.up * 7, top, 0.85, 0.85, 4, tower_color)
 			}
 		}
-		if node.section == CORKSCREW && i % 4 == 0 {
-			draw_roll_arch(far, i, max(rhythm.kick.impact, rhythm.push.impact))
+		if is_roll(node.section) && i % 4 == 0 {
+			draw_roll_arch(far, i, node.section, max(rhythm.kick.impact, rhythm.push.impact))
 		}
-		if i % 6 == 0 && node.section != CORKSCREW {
+		if i % 6 == 0 && !is_roll(node.section) {
 			panel_height := 1.5 + node.energy * 3.5 + node.pace * 1.8
 			panel_color := pace_color(node.pace, 0.34 + node.pace * 0.35, 135)
 			lamp_pulse := max(rhythm.kick.impact, rhythm.push.impact)
@@ -536,6 +549,22 @@ draw_ride :: proc(
 		pod_y := ship_y - f32(side) * (base_bank * 0.55 + wing_tilt * 0.35)
 		pod_back := rl.Vector3{pod_x, pod_y, ship_z - 0.46}
 		pod_front := rl.Vector3{pod_x, pod_y, ship_z + 0.72}
+		if fx.psycho > 0 {
+			tail := pod_back
+			for j in 1 ..= 12 {
+				t := f32(j) / 12
+				next :=
+					pod_back +
+					rl.Vector3{t * steer_lean * 0.6 + f32(side) * t * 0.3, -t * 0.25, -t * 4.5}
+				ink := visual_ink(
+					pace,
+					fx.time * 77 + f32(side) * 90 + t * 160,
+					fx.psycho * (1 - t) * 240,
+				)
+				rl.DrawCylinderEx(tail, next, 0.15 * (1 - t) + 0.015, 0.15 * (1 - t), 5, ink)
+				tail = next
+			}
+		}
 		rl.DrawCylinderEx(pod_back, pod_front, 0.24, 0.13, 7, pace_color(pace, 0.72))
 		rl.DrawSphere(
 			pod_back,

@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>Your music becomes a psychedelic roller coaster.</strong><br>
+  <strong>PSYCHO — Ride the music. Lose reality.</strong><br>
   An audio-reactive puzzle racer written in Odin with raylib.
 </p>
 
@@ -32,8 +32,10 @@ of the entire ride.
 - **Music becomes motion.** Bass, mids, highs, transients, beat density, tempo,
   and song-relative energy influence the route, grade, speed, palette, camera,
   and traffic.
-- **The sky performs too.** Procedural neon ribbons, stars, rays, glow, and tunnel
-  rings react independently to bass, mids, highs, onsets, and musical pace.
+- **The sky performs too.** Ride through wireframe mountains, twin helices and
+  rotating crystal tunnels. Before a bass drop the sky contracts and rails
+  brighten, then particles and a shockwave burst outward. Try `./psycho demo.wav`
+  and watch the first drop at 6.4 seconds.
 - **A real 3D course.** The road climbs, drops, banks, and turns through a cached
   centerline. During a corkscrew, the lanes and camera roll together through
   upright arches. Left and right stay relative to the road.
@@ -43,6 +45,10 @@ of the entire ride.
   every pickup in a movement for a perfect-section bonus, hold the outer lane
   through banked turns for drift points, dodge hazards, repair shields, and catch
   gold boosts for six seconds of double-score overdrive.
+- **PSYCHO mode.** Keep a streak of ten pickups during fast, active music for
+  double pickup points, spectral trails and extra tunnel gates. This stacks
+  with overdrive. A broken streak ends it immediately; a lull fades it out
+  after 1.2 seconds. Turning off effects does not change your score.
 - **Keyboard or mouse.** Switch naturally between horizontal mouse steering,
   `A`/`D`, and the arrow keys. The cursor disappears during the ride.
 - **Persistent results and personal bests.** Every completed run gets a result
@@ -99,7 +105,7 @@ The first run performs the deeper offline analysis. Generated maps are stored in
 | Fullscreen | `F` |
 | Toggle FPS counter | `F2` |
 | Cycle ride HUD: full / hidden / map only | `F3` |
-| Toggle psychedelic post-process | `P` |
+| Toggle reactive scenery and post-processing | `P` |
 | Visual strength | `,` / `.` |
 | Toggle binaural headphone FX | `B` |
 | Headphone FX strength | `[` / `]` |
@@ -124,7 +130,7 @@ audio file
           │
           ├─ quiet       → climb, cool palette, slower travel
           ├─ energetic   → descent, hot palette, faster travel
-          └─ spectrum    → climbs, drops, slaloms, tunnels, spirals, corkscrews
+          └─ spectrum    → climbs, drops, slaloms, tunnels, spirals, corkscrews, waves, inversions
           │
           ▼
    cached closed-loop 3D course
@@ -146,7 +152,11 @@ Startup preferences live in [config.toml](config.toml):
 - mouse response and cursor hiding;
 - optional maximum track speed (`-1` keeps it unlimited);
 - music volume;
-- psychedelic post-processing and visual strength;
+- psychedelic post-processing and visual strength (`P` toggles, `,` / `.` adjust);
+- `kaleidoscope` for mirrored patterns and crystal gates, `shockwaves` for
+  expanding rings, and `reduced_motion` for less background movement, no
+  camera shake, no beat-driven camera pushes and no screen distortion. The
+  course itself still banks and rolls;
 - binaural stereo/headphone processing and its strength.
 
 Keyboard shortcuts still adjust the live session without rewriting the file.

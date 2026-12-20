@@ -359,3 +359,21 @@ ship_echo_collects_node :: proc(
 	}
 	return false
 }
+
+// Count audio slices, not frames. Keep a short grace period for gaps
+// between beats; a broken streak always ends the bonus immediately.
+PSYCHO_STREAK :: 10
+PSYCHO_SUSTAIN :: 12
+
+psycho_step :: proc(remaining, streak: int, node: Track_Node) -> int {
+	if streak < PSYCHO_STREAK do return 0
+	if node.pace >= 0.60 && node.activity >= 0.25 do return PSYCHO_SUSTAIN
+	return max(0, remaining - 1)
+}
+
+pickup_multiplier :: proc(streak, chain: int, overdrive, psycho: bool) -> int {
+	multiplier := clamp(streak / 3 + chain, 1, 8)
+	if overdrive do multiplier *= 2
+	if psycho do multiplier *= 2
+	return multiplier
+}

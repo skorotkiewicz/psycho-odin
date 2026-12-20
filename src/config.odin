@@ -7,14 +7,15 @@ import "core:strings"
 import "core:time"
 
 Game_Config :: struct {
-	mouse_response:    f32,
-	music_volume:      f32,
-	visual_strength:   f32,
-	audio_fx_strength: f32,
-	speed_limit:       int,
-	visual_fx:         bool,
-	audio_fx:          bool,
-	hide_cursor:       bool,
+	mouse_response:                           f32,
+	music_volume:                             f32,
+	visual_strength:                          f32,
+	audio_fx_strength:                        f32,
+	speed_limit:                              int,
+	visual_fx:                                bool,
+	kaleidoscope, shockwaves, reduced_motion: bool,
+	audio_fx:                                 bool,
+	hide_cursor:                              bool,
 }
 
 Personal_Bests :: struct {
@@ -32,6 +33,8 @@ default_game_config :: proc() -> Game_Config {
 		audio_fx_strength = 0.22,
 		speed_limit = -1,
 		visual_fx = true,
+		kaleidoscope = true,
+		shockwaves = true,
 		audio_fx = false,
 		hide_cursor = true,
 	}
@@ -45,6 +48,9 @@ game_config_key_known :: proc(key: string) -> bool {
 	     "audio_fx_strength",
 	     "speed_limit",
 	     "visual_fx",
+	     "kaleidoscope",
+	     "shockwaves",
+	     "reduced_motion",
 	     "audio_fx",
 	     "hide_cursor":
 		return true
@@ -82,6 +88,12 @@ parse_game_config :: proc(text: string, warn_unknown_keys: bool = false) -> Game
 			if parsed, ok := strconv.parse_f32(value); ok do config.audio_fx_strength = parsed
 		case "speed_limit":
 			if parsed, ok := strconv.parse_int(value); ok do config.speed_limit = parsed
+		case "kaleidoscope":
+			if parsed, ok := strconv.parse_bool(value); ok do config.kaleidoscope = parsed
+		case "shockwaves":
+			if parsed, ok := strconv.parse_bool(value); ok do config.shockwaves = parsed
+		case "reduced_motion":
+			if parsed, ok := strconv.parse_bool(value); ok do config.reduced_motion = parsed
 		case "visual_fx":
 			if parsed, ok := strconv.parse_bool(value); ok do config.visual_fx = parsed
 		case "audio_fx":

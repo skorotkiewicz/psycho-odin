@@ -13,6 +13,15 @@ reversing the road. A `SPIRAL` instead coils the road upward. Fast, active
 drops or slaloms can become corkscrews, with at least four movements between
 starts. The opening, last eight slices and spiral recovery stay upright.
 On the bundled demo, the roll begins at 6.4 s and the spiral at 12.8 s.
+Later rolls alternate with `INVERSION`: two half turns joined by a 1.5-second
+upside-down hold. A slower, rhythmic climb can become a `WAVE`, one long
+swell without changing forward speed.
+
+The visual score compares the previous 1.6 s against the next 0.6 s of
+energy, bass and activity, selecting strong transients at least 3.6 s apart.
+Particles converge up to 1.8 s before each cue, then spread over 1.2 s.
+This is derived from the same slices on fresh and cached rides. The track
+itself is unchanged by visual settings or the PSYCHO streak bonus.
 
 Every tenth of a second, local song-relative energy and onset density become a
 `pace` value, with local tempo separating fast rhythmic passages from equally
@@ -45,7 +54,7 @@ overdrive and stronger visual effects.
 
 Controls: move the mouse horizontally, or use `A/D` or arrows, to steer. The
 most recently used device takes control, so switching is seamless. `Space`
-pauses, `F` toggles fullscreen, `P` toggles the psychedelic post-process,
+pauses, `F` toggles fullscreen, `P` toggles the new scenery and post-process,
 `,`/`.` changes visual strength, `B` toggles binaural/spatial
 audio, `[`/`]` changes audio-effect strength, and `-`/`+` changes volume.
 The cursor is hidden during a live ride and shown while paused or on the result

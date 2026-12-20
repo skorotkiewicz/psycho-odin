@@ -8,6 +8,10 @@ speed_limit = -1 # or 52–327
 music_volume = 0.65
 visual_fx = true
 visual_strength = 0.65
+# The P key switches off the new scenery and screen effects together.
+kaleidoscope = true
+shockwaves = true
+reduced_motion = false
 
 # Binaural stereo headphone effect.
 audio_fx = true
