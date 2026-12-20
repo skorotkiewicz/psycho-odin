@@ -153,6 +153,9 @@ Startup preferences live in [config.toml](config.toml):
 - optional maximum track speed (`-1` keeps it unlimited);
 - music volume;
 - psychedelic post-processing and visual strength (`P` toggles, `,` / `.` adjust);
+- `neon_flowers` opens six neon petals around each street lamp on musical
+  accents. Disable it to keep the plain lamps;
+- `camera_shake` for red-box impacts (`0` off, `1` original strength);
 - `kaleidoscope` for mirrored patterns and crystal gates, `shockwaves` for
   expanding rings, and `reduced_motion` for less background movement, no
   camera shake, no beat-driven camera pushes and no screen distortion. The

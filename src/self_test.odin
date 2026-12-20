@@ -1273,6 +1273,11 @@ self_test :: proc() {
 test_visual_score :: proc() {
 	config := default_game_config()
 	assert(config.kaleidoscope && config.shockwaves && !config.reduced_motion)
+	assert(config.neon_flowers && config.camera_shake == 1)
+	plain := parse_game_config("neon_flowers = false\ncamera_shake = 0.25")
+	assert(!plain.neon_flowers && plain.camera_shake == 0.25)
+	assert(parse_game_config("camera_shake = -1").camera_shake == 0)
+	assert(parse_game_config("camera_shake = 2").camera_shake == 1)
 	quiet := parse_game_config("kaleidoscope = false\nshockwaves = false\nreduced_motion = true")
 	assert(!quiet.kaleidoscope && !quiet.shockwaves && quiet.reduced_motion)
 	// Isolated kicks shouldn't trigger a drop; sustained changes with the
@@ -1304,6 +1309,15 @@ test_visual_score :: proc() {
 	assert(visual_score(slices[:], cues[:], 26, 0, 123, config, 0) == Visual_Score{})
 	reduced := visual_score(slices[:], cues[:], 26, 0, 123, quiet, 1)
 	assert(reduced.reduced && reduced.release == 0 && reduced.kick == 0 && reduced.accent == 0)
+	// Synthetic pickup beats should not open flowers. Use only real song onsets.
+	assert(impact.bloom == 0)
+	slices[24].onset = 1
+	assert(visual_score(slices[:], cues[:], 24, 0.7, 123, config, 1).bloom > 0.99)
+	assert(visual_score(slices[:], cues[:], 26, 0, 123, config, 1).bloom > 0.5)
+	assert(visual_score(slices[:], cues[:], 29, 0, 123, config, 1).bloom == 0)
+	for disabled in ([?]Game_Config{quiet, plain}) {
+		assert(visual_score(slices[:], cues[:], 24, 0.7, 123, disabled, 1).bloom == 0)
+	}
 	assert(psycho_step(0, PSYCHO_STREAK - 1, loud) == 0)
 	active := psycho_step(0, PSYCHO_STREAK, loud)
 	assert(active == PSYCHO_SUSTAIN && psycho_step(active, 0, loud) == 0)

@@ -7,15 +7,16 @@ import "core:strings"
 import "core:time"
 
 Game_Config :: struct {
-	mouse_response:                           f32,
-	music_volume:                             f32,
-	visual_strength:                          f32,
-	audio_fx_strength:                        f32,
-	speed_limit:                              int,
-	visual_fx:                                bool,
-	kaleidoscope, shockwaves, reduced_motion: bool,
-	audio_fx:                                 bool,
-	hide_cursor:                              bool,
+	mouse_response:                                         f32,
+	music_volume:                                           f32,
+	visual_strength:                                        f32,
+	camera_shake:                                           f32,
+	audio_fx_strength:                                      f32,
+	speed_limit:                                            int,
+	visual_fx:                                              bool,
+	kaleidoscope, shockwaves, neon_flowers, reduced_motion: bool,
+	audio_fx:                                               bool,
+	hide_cursor:                                            bool,
 }
 
 Personal_Bests :: struct {
@@ -30,6 +31,8 @@ default_game_config :: proc() -> Game_Config {
 		mouse_response = 26,
 		music_volume = 0.65,
 		visual_strength = 0.65,
+		camera_shake = 1,
+		neon_flowers = true,
 		audio_fx_strength = 0.22,
 		speed_limit = -1,
 		visual_fx = true,
@@ -48,6 +51,8 @@ game_config_key_known :: proc(key: string) -> bool {
 	     "audio_fx_strength",
 	     "speed_limit",
 	     "visual_fx",
+	     "camera_shake",
+	     "neon_flowers",
 	     "kaleidoscope",
 	     "shockwaves",
 	     "reduced_motion",
@@ -88,6 +93,10 @@ parse_game_config :: proc(text: string, warn_unknown_keys: bool = false) -> Game
 			if parsed, ok := strconv.parse_f32(value); ok do config.audio_fx_strength = parsed
 		case "speed_limit":
 			if parsed, ok := strconv.parse_int(value); ok do config.speed_limit = parsed
+		case "camera_shake":
+			if parsed, ok := strconv.parse_f32(value); ok do config.camera_shake = clamp(parsed, 0, 1)
+		case "neon_flowers":
+			if parsed, ok := strconv.parse_bool(value); ok do config.neon_flowers = parsed
 		case "kaleidoscope":
 			if parsed, ok := strconv.parse_bool(value); ok do config.kaleidoscope = parsed
 		case "shockwaves":

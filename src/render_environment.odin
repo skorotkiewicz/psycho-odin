@@ -192,3 +192,40 @@ draw_environment :: proc(nodes: []Track_Node, playhead: f32, base: Road_Frame, f
 		a = b
 	}
 }
+
+// The bulb is the flower's centre. Wrap six faceted petals around it in
+// the same plane as the street lamp, even on sharply banked roads.
+draw_lamp_petals :: proc(
+	frame: Road_Frame,
+	center: rl.Vector3,
+	side, distance: f32,
+	fx: Visual_Score,
+) {
+	if fx.bloom <= 0 || distance >= 36 do return
+	fade := clamp((36 - distance) / 16, 0, 1)
+	light := fx.strength * fx.bloom * fade
+	if light < 0.015 do return
+	// Grow outwards, not across the playable lanes. The inner tip can
+	// reach the shoulder (1.25 units from the pole) but never beyond it.
+	for i in 0 ..< 6 {
+		ray := polar_ray(f32(i) * (math.PI / 3) + math.PI / 6)
+		axis := frame.side * ray.x + frame.up * ray.y
+		across := frame.up * ray.x - frame.side * ray.y
+		length := 0.72 + fx.bloom * (1.28 + fx.psycho * 0.32)
+		if ray.x * side < 0 do length = min(length, 1.25)
+		tip := center + axis * length
+		base := center + axis * 0.53
+		fold := center + axis * (length * 0.74) + frame.forward * (0.36 * (1 - fx.bloom))
+		wing := across * (length * 0.25 * fx.bloom)
+		shift := 125 + f32(i % 2) * 94 + fx.high * 38 + fx.psycho * 80
+		petal := visual_ink(frame.pace, shift, light * 200)
+		edge := visual_ink(frame.pace, shift + 27, light * 320)
+		rl.DrawTriangle3D(base, fold + wing, tip, petal)
+		rl.DrawTriangle3D(base, tip, fold - wing, edge)
+		for sign in ([?]f32{-1, 1}) {
+			rl.DrawLine3D(base, fold + wing * sign, edge)
+			rl.DrawLine3D(fold + wing * sign, tip, edge)
+		}
+		rl.DrawLine3D(base, tip, rl.Color{255, 244, 255, u8(light * 220)})
+	}
+}

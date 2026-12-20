@@ -43,10 +43,18 @@ find_drops :: proc(nodes: []Track_Node) -> [dynamic]Drop_Cue {
 
 Visual_Score :: struct {
 	time, phase, strength, psycho:        f32,
-	bass, mid, high, accent:              f32,
+	bass, mid, high, accent, bloom:       f32,
 	build, release, wave, kick_age, kick: f32,
 	petals:                               int,
 	kaleidoscope, shockwaves, reduced:    bool,
+}
+
+// Keep the shape tied to the audio clock. The short attack and longer
+// release let a lamp unfold and close even when the frame rate changes.
+lamp_bloom :: proc(onset, age: f32) -> f32 {
+	if onset <= 0.24 || age <= 0 || age >= 0.42 do return 0
+	t := age / 0.07 if age < 0.07 else (0.42 - age) / 0.35
+	return clamp((onset - 0.24) / 0.60, 0, 1) * t * t * (3 - 2 * t)
 }
 
 visual_score :: proc(
@@ -84,6 +92,8 @@ visual_score :: proc(
 	}
 	for i := current; i >= max(0, current - 7); i -= 1 {
 		age := (playhead - f32(i)) * STEP
+		// Use the actual onset, not pickup beats inserted by the track generator.
+		if config.neon_flowers do fx.bloom = max(fx.bloom, lamp_bloom(nodes[i].onset, age))
 		kick := nodes[i].bass * max(nodes[i].beat, nodes[i].onset) * (1 - age / 0.8)
 		if kick > fx.kick do fx.kick, fx.kick_age = kick, age
 	}

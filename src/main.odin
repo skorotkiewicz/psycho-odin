@@ -567,7 +567,7 @@ run_game :: proc() -> int {
 			player_lane,
 			steer_lean,
 			pulse,
-			0 if config.reduced_motion else shake,
+			0 if config.reduced_motion else shake * config.camera_shake,
 			rhythm,
 			overdrive,
 			fx,

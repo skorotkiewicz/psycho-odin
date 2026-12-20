@@ -483,7 +483,9 @@ draw_ride :: proc(
 				foot := road_point(far, side * far_width) + far.side * (side * 1.25)
 				top := foot + far.up * (panel_height * 0.88)
 				rl.DrawCylinderEx(foot, top, 0.22, 0.22, 4, panel_color)
-				draw_street_bulb(top + far.up * 0.12, node.pace, lamp_pulse)
+				bulb := top + far.up * 0.12
+				draw_lamp_petals(far, bulb, side, far_position - playhead, fx)
+				draw_street_bulb(bulb, node.pace, lamp_pulse)
 			}
 		}
 		if i % 5 == 0 {

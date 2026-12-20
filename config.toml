@@ -11,6 +11,9 @@ visual_strength = 0.65
 # The P key switches off the new scenery and screen effects together.
 kaleidoscope = true
 shockwaves = true
+neon_flowers = true
+# Red-box impact only: 0 = off, 1 = original shake. Reduced motion overrides it.
+camera_shake = 1.0
 reduced_motion = false
 
 # Binaural stereo headphone effect.
