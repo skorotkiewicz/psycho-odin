@@ -42,6 +42,7 @@ find_drops :: proc(nodes: []Track_Node) -> [dynamic]Drop_Cue {
 }
 
 Visual_Score :: struct {
+	reality:                              Reality_Visuals,
 	time, phase, strength, psycho:        f32,
 	bass, mid, high, accent, bloom:       f32,
 	build, release, wave, kick_age, kick: f32,

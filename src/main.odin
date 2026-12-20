@@ -181,6 +181,7 @@ run_game :: proc() -> int {
 	score, streak, best_streak, color_chain, crashes: int
 	psycho_remaining: int
 	psycho_glow: f32
+	reality: Reality_State
 	perfect_sections, last_section_bonus, drift_total: int
 	last_tone: i32
 	last_tone = -1
@@ -412,6 +413,7 @@ run_game :: proc() -> int {
 					pulse = 1
 					audio_fx_trigger_tingle()
 				}
+				reality = reality_step(reality, node, i, streak)
 				psycho_remaining = psycho_step(psycho_remaining, streak, node)
 				if collected {
 					multiplier := pickup_multiplier(
@@ -492,6 +494,7 @@ run_game :: proc() -> int {
 			section_mastery = begin_section_mastery(nodes, 0)
 			overdrive, section_bonus_flash = 0, 0
 			psycho_remaining, psycho_glow = 0, 0
+			reality = {}
 			drift_residual, drift_rate, previous_music_time = 0, 0, 0
 			player_lane, steer_lean, pulse, shake = 0, 0, 0, 0
 			mouse_active = false
@@ -543,6 +546,7 @@ run_game :: proc() -> int {
 			if psycho_remaining > 0 do psycho_glow = min(1, psycho_glow + dt * 2.5)
 			else do psycho_glow = max(0, psycho_glow - dt * 1.4)
 		}
+		if visual_fx do fx.reality = reality_visuals(reality, current, fraction, visual_amount, config)
 		if !config.reduced_motion do fx.psycho = psycho_glow * fx.strength
 		if config.reduced_motion do rhythm = {}
 		rl.BeginTextureMode(scene)
@@ -560,6 +564,7 @@ run_game :: proc() -> int {
 			0 if config.reduced_motion else visual_amount,
 		)
 		draw_visual_sky(scene.texture.width, scene.texture.height, pace_now, fx)
+		draw_reality(scene.texture.width, scene.texture.height, pace_now, fx)
 		draw_ride(
 			nodes,
 			current,

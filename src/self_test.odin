@@ -1259,9 +1259,10 @@ test_map_cache :: proc() {
 }
 
 self_test :: proc() {
-	fmt.println("self-test: starting 7 groups")
+	fmt.println("self-test: starting 8 groups")
 	test_audio_fx()
 	test_visual_score()
+	test_reality()
 	test_track_and_geometry()
 	test_gameplay_and_rendering()
 	test_config_and_speed()
@@ -1349,4 +1350,54 @@ test_visual_score :: proc() {
 		)
 	}
 	fmt.println("self-test: visual score, new movements and PSYCHO mode ok")
+}
+
+test_reality :: proc() {
+	config := default_game_config()
+	assert(config.reality_drift && config.pareidolia && config.impossible_geometry)
+	intense := Track_Node {
+		energy   = 0.68,
+		activity = 0.65,
+		pace     = 0.7,
+		onset    = 0.9,
+	}
+	state, chain: Reality_State
+	for i in 0 ..< 60 {
+		previous := state.drift
+		state = reality_step(state, intense, i, 0)
+		chain = reality_step(chain, intense, i, PSYCHO_STREAK)
+		assert(state.previous == previous && state.drift > previous && chain.drift <= 1)
+		if i == 0 do assert(state.alignment_start == 0 && state.drift < 0.07)
+	}
+	assert(chain.drift > state.drift && state.alignment_start > 0)
+	start := state.alignment_start
+	peak := reality_visuals(state, start + 18, 0, 1, config)
+	assert(peak.align == 1 && peak.fold > 0.9)
+	assert(
+		reality_visuals(state, start + 18, 0, 1, config) == peak,
+		"paused samples must not animate",
+	)
+	assert(reality_visuals(state, start + 36, 0, 1, config).align == 0)
+	assert(reality_visuals(state, start + 18, 0, 0, config) == {})
+	for option in ([?]string{"reality_drift = false", "reduced_motion = true"}) {
+		assert(reality_visuals(state, start + 18, 0, 1, parse_game_config(option)) == {})
+	}
+	no_face := reality_visuals(state, start + 18, 0, 1, parse_game_config("pareidolia = false"))
+	assert(no_face.align == 0 && no_face.fold == peak.fold)
+	no_stairs := reality_visuals(
+		state,
+		start + 18,
+		0,
+		1,
+		parse_game_config("impossible_geometry = false"),
+	)
+	assert(no_stairs.fold == 0 && no_stairs.align == peak.align)
+	assert(reality_step(state, intense, start + 139, 0).alignment_start == start)
+	assert(reality_step(state, intense, start + 140, 0).alignment_start == start + 140)
+	calming := reality_step(chain, {}, 60, PSYCHO_STREAK)
+	assert(calming.drift < chain.drift && calming.drift > 0.9 * chain.drift)
+	for i in 61 ..< 300 do calming = reality_step(calming, {}, i, PSYCHO_STREAK)
+	assert(calming.drift == 0)
+	assert(reality_visuals({}, 0, 0, 1, config) == {}, "restart must clear the sky")
+	fmt.println("self-test: reality drift, visual options and alignment timing ok")
 }

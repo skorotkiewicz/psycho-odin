@@ -7,6 +7,7 @@ import "core:strings"
 import "core:time"
 
 Game_Config :: struct {
+	reality_drift, pareidolia, impossible_geometry:         bool,
 	mouse_response:                                         f32,
 	music_volume:                                           f32,
 	visual_strength:                                        f32,
@@ -33,6 +34,9 @@ default_game_config :: proc() -> Game_Config {
 		visual_strength = 0.65,
 		camera_shake = 1,
 		neon_flowers = true,
+		reality_drift = true,
+		pareidolia = true,
+		impossible_geometry = true,
 		audio_fx_strength = 0.22,
 		speed_limit = -1,
 		visual_fx = true,
@@ -53,6 +57,9 @@ game_config_key_known :: proc(key: string) -> bool {
 	     "visual_fx",
 	     "camera_shake",
 	     "neon_flowers",
+	     "reality_drift",
+	     "pareidolia",
+	     "impossible_geometry",
 	     "kaleidoscope",
 	     "shockwaves",
 	     "reduced_motion",
@@ -95,6 +102,12 @@ parse_game_config :: proc(text: string, warn_unknown_keys: bool = false) -> Game
 			if parsed, ok := strconv.parse_int(value); ok do config.speed_limit = parsed
 		case "camera_shake":
 			if parsed, ok := strconv.parse_f32(value); ok do config.camera_shake = clamp(parsed, 0, 1)
+		case "reality_drift":
+			if parsed, ok := strconv.parse_bool(value); ok do config.reality_drift = parsed
+		case "pareidolia":
+			if parsed, ok := strconv.parse_bool(value); ok do config.pareidolia = parsed
+		case "impossible_geometry":
+			if parsed, ok := strconv.parse_bool(value); ok do config.impossible_geometry = parsed
 		case "neon_flowers":
 			if parsed, ok := strconv.parse_bool(value); ok do config.neon_flowers = parsed
 		case "kaleidoscope":

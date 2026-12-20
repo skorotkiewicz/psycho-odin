@@ -21,13 +21,14 @@ draw_visual_sky :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 	if fx.strength <= 0 do return
 	center := rl.Vector2{f32(w) * 0.5, f32(h) * 0.46}
 	scale := f32(min(w, h))
-	light := fx.strength * (1 - fx.build * 0.65)
+	light := fx.strength * (1 - fx.build * 0.65) * (1 - fx.reality.align * 0.65)
 	clock := fx.time if !fx.reduced else f32(0)
 	if fx.build > 0 do rl.DrawRectangle(0, 0, w, h, rl.Color{0, 0, 10, u8(185 * fx.build * fx.strength)})
 	rl.BeginBlendMode(.ADDITIVE)
 	defer rl.EndBlendMode()
 	if fx.kaleidoscope {
 		span := scale * (0.35 + fx.mid * 0.09 - fx.build * 0.13 + fx.release * 0.17)
+		span *= 1 + fx.reality.drift * 0.105 * f32(math.sin(f64(clock * 1.7)))
 		for layer in 0 ..< 3 {
 			spin := clock * (0.047 if layer % 2 == 0 else -0.064)
 			phase := fx.phase + spin + f32(layer) * 0.21 + fx.psycho * 0.34
@@ -128,6 +129,20 @@ draw_spectrum :: proc(
 			color := visual_ink(a.pace, 28 + r * 24, light * (120 + r * 14))
 			rl.DrawLine3D(points[0], points[1], color)
 			if row != 0 do rl.DrawLine3D(prev, points[0], color)
+			// At high drift, an inverted ridge closes over the sky. Reflect
+			// only the far terrain, never the driveable surface or traffic.
+			if row >= 2 && fx.reality.fold > 0 && light > 0.01 {
+				ceiling := 58 - 14 * fx.reality.fold
+				for frame, k in ([?]Road_Frame{a, b}) {
+					altitude := rl.Vector3DotProduct(points[k] - frame.center, frame.up)
+					points[k] += frame.up * (ceiling - 2 * altitude)
+				}
+				rl.DrawLine3D(
+					points[0],
+					points[1],
+					visual_ink(a.pace, 180 + r * 14, light * fx.reality.fold * 95),
+				)
+			}
 			prev = points[0]
 		}
 	}

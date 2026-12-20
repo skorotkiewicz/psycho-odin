@@ -45,6 +45,10 @@ of the entire ride.
   every pickup in a movement for a perfect-section bonus, hold the outer lane
   through banked turns for drift points, dodge hazards, repair shields, and catch
   gold boosts for six seconds of double-score overdrive.
+- **Reality Drift.** Sustained intensity and streaks slowly change the sky.
+  Distant ridges reflect overhead, stairways climb back into themselves, and
+  orbital rings sometimes line up with a ribbon. Quiet passages gradually
+  unwind the illusion. Only the scenery changes, never the playable lanes.
 - **PSYCHO mode.** Keep a streak of ten pickups during fast, active music for
   double pickup points, spectral trails and extra tunnel gates. This stacks
   with overdrive. A broken streak ends it immediately; a lull fades it out
@@ -153,6 +157,9 @@ Startup preferences live in [config.toml](config.toml):
 - optional maximum track speed (`-1` keeps it unlimited);
 - music volume;
 - psychedelic post-processing and visual strength (`P` toggles, `,` / `.` adjust);
+- `reality_drift` controls the whole drifting sky. Disable `pareidolia` for
+  no fleeting alignments or `impossible_geometry` for no stairs and mirrored
+  ridges. `reduced_motion` or toggling effects off with `P` hides all three;
 - `neon_flowers` opens six neon petals around each street lamp on musical
   accents. Disable it to keep the plain lamps;
 - `camera_shake` for red-box impacts (`0` off, `1` original strength);
