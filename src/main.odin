@@ -750,8 +750,8 @@ run_game :: proc() -> int {
 				panel_height,
 				rl.Color{75, 220, 255, 220},
 			)
-			title: cstring = "REALITY RESTORED."
-			if crashes == 0 && perfect_sections > 0 && perfect_sections == (len(nodes) + TRACK_SECTION_LENGTH - 1) / TRACK_SECTION_LENGTH do title = "REALITY IS OPTIONAL."
+			title: cstring = "REALITY RESTORED"
+			if crashes == 0 && perfect_sections > 0 && perfect_sections == (len(nodes) + TRACK_SECTION_LENGTH - 1) / TRACK_SECTION_LENGTH do title = "REALITY IS OPTIONAL"
 			rl.DrawText(
 				title,
 				w / 2 - rl.MeasureText(title, 44) / 2,
