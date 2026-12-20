@@ -9,6 +9,18 @@ ROAD_CAMERA_CLEARANCE :: f32(1.5)
 SPIRAL_RAMP :: 4
 SPIRAL_MIN_CACHED_RISE :: f32(12)
 
+// Round the transition into a height/radius limit. A hard clamp can
+// turn a steep climb into a flat road within a single 100 ms slice.
+road_limit :: proc(value, limit, transition: f32) -> f32 {
+	band := min(14, limit * transition)
+	magnitude := abs(value)
+	if magnitude <= limit - band do return value
+	if magnitude >= limit + band do return clamp(value, -limit, limit)
+	remaining := limit + band - magnitude
+	rounded := limit - remaining * remaining / (4 * band)
+	return -rounded if value < 0 else rounded
+}
+
 closure_correction :: proc(value_delta, derivative_delta, u: f32) -> f32 {
 	u2 := u * u
 	u3 := u2 * u
@@ -89,12 +101,12 @@ close_track_loop :: proc(nodes: []Track_Node) {
 			nodes[i].curve_y -
 			nodes[0].curve_y -
 			closure_correction(delta_y, end_dydu - start_dydu, u)
-		radial_music := clamp(raw_radial * 0.35, -loop_radius * 0.10, loop_radius * 0.10)
+		radial_music := road_limit(raw_radial * 0.35, loop_radius * 0.10, 0.45)
 		radius := loop_radius * (1 + 0.16 * f32(math.cos(f64(theta * 3)))) + radial_music
 		loop_height :=
 			loop_radius *
 			(0.055 * f32(math.sin(f64(theta))) - 0.028 * f32(math.sin(f64(theta * 2))))
-		music_height := clamp(raw_height * 1.15, -loop_radius * 0.28, loop_radius * 0.28)
+		music_height := road_limit(raw_height * 1.15, loop_radius * 0.28, 0.12)
 		wrapped[i] = {
 			start_radius - radius * f32(math.cos(f64(theta))),
 			loop_height + music_height,
@@ -145,6 +157,16 @@ close_track_loop :: proc(nodes: []Track_Node) {
 		nodes[i].curve_z = wrapped[i].z
 	}
 
+	// Approach a new lane width over the last eight slices of a movement.
+	// Store the eased width so pickups and echo collisions use the same lanes.
+	for start := TRACK_SECTION_LENGTH; start < count; start += TRACK_SECTION_LENGTH {
+		from, to := nodes[start - 8].width, nodes[start].width
+		for j in 1 ..< 8 {
+			t := f32(j) / 8
+			nodes[start - 8 + j].width = from + (to - from) * (t * t * (3 - 2 * t))
+		}
+	}
+
 	// Blend the final road width into the starting width so the physical strip also closes.
 	seam_nodes := min(16, max(2, count / 4))
 	for offset in 0 ..< seam_nodes {
@@ -189,9 +211,9 @@ close_track_loop :: proc(nodes: []Track_Node) {
 	nodes[last_i].pitch = nodes[0].pitch
 }
 
-road_bank :: proc(nodes: []Track_Node, i: int) -> f32 {
-	node_i := clamp(i, 0, len(nodes) - 1)
+raw_road_bank :: proc(nodes: []Track_Node, i: int) -> f32 {
 	if len(nodes) < 3 do return 0
+	node_i := clamp(i, 0, len(nodes) - 1)
 	if track_is_closed(nodes) && (node_i == 0 || node_i == len(nodes) - 1) {
 		reference := nodes[node_i].heading
 		previous_heading := unwrap_angle_near(nodes[len(nodes) - 2].heading, reference)
@@ -201,6 +223,21 @@ road_bank :: proc(nodes: []Track_Node, i: int) -> f32 {
 	previous := nodes[max(0, node_i - 1)]
 	next := nodes[min(len(nodes) - 1, node_i + 1)]
 	return clamp((next.heading - previous.heading) * 3.6, -0.68, 0.68)
+}
+
+// Smooth the roll separately from the centerline: a one-slice bank spike
+// moves the two rails in opposite directions even on a level road.
+road_bank :: proc(nodes: []Track_Node, i: int) -> f32 {
+	if len(nodes) < 6 do return raw_road_bank(nodes, i)
+	closed := track_is_closed(nodes)
+	weights := [?]f32{1, 4, 6, 4, 1}
+	bank: f32
+	for weight, j in weights {
+		index := i + j - 2
+		if closed do index = index %% (len(nodes) - 1)
+		bank += weight * raw_road_bank(nodes, index)
+	}
+	return bank / 16
 }
 
 track_is_closed :: proc(nodes: []Track_Node) -> bool {
@@ -256,8 +293,12 @@ Road_Frame :: struct {
 
 road_frame :: proc(nodes: []Track_Node, i: int) -> Road_Frame {
 	node := nodes[i]
-	yaw := f64(node.heading)
-	pitch := f64(node.pitch)
+	// Cached angles describe outgoing chords. Use a shared tangent for
+	// both sides of each join, including the duplicate node at the seam.
+	prev := max(0, i - 1)
+	if i == 0 && track_is_closed(nodes) do prev = len(nodes) - 2
+	yaw := f64(node.heading + wrapped_angle_delta(nodes[prev].heading, node.heading) * 0.5)
+	pitch := f64((nodes[prev].pitch + node.pitch) * 0.5)
 	forward := rl.Vector3 {
 		f32(math.sin(yaw) * math.cos(pitch)),
 		f32(math.sin(pitch)),
@@ -286,12 +327,21 @@ road_sample :: proc(nodes: []Track_Node, position: f32) -> Road_Frame {
 	a := road_frame(nodes, i)
 	if t == 0 do return a
 	b := road_frame(nodes, next)
-	// Interpolate vectors, not Euler angles, then restore orthogonality.
-	forward := rl.Vector3Normalize(a.forward + (b.forward - a.forward) * t)
+	// Cubic Hermite interpolation through the timed centers. Scale both
+	// tangents to this chord so speed changes cannot overshoot a short slice.
+	chord := b.center - a.center
+	length := rl.Vector3Length(chord)
+	if length < 0.00001 do return a
+	m0, m1 := a.forward * length, b.forward * length
+	quadratic := 3 * chord - 2 * m0 - m1
+	cubic := m0 + m1 - 2 * chord
+	center := a.center + t * (m0 + t * (quadratic + t * cubic))
+	forward := rl.Vector3Normalize(m0 + t * (2 * quadratic + 3 * t * cubic))
+	// Interpolate the lateral axis as a vector to preserve full corkscrews.
 	side := a.side + (b.side - a.side) * t
 	up := rl.Vector3Normalize(rl.Vector3CrossProduct(forward, side))
 	return {
-		center = a.center + (b.center - a.center) * t,
+		center = center,
 		side = rl.Vector3CrossProduct(up, forward),
 		up = up,
 		forward = forward,

@@ -132,7 +132,35 @@ test_corkscrew :: proc() {
 	assert(previous.up.y > 0.9)
 }
 
+test_smooth_road :: proc() {
+	// A sharp peak between two short straight runs must keep its timed center,
+	// but the surface should be tangent on both sides instead of meeting at a tip.
+	nodes: [9]Track_Node
+	for &node, i in nodes {
+		node.curve_z = f32(i) * 4
+		node.curve_y = f32(4 - abs(i - 4)) * 2
+		node.pitch = f32(math.atan(0.5)) if i < 4 else -f32(math.atan(0.5))
+	}
+	peak := road_sample(nodes[:], 4)
+	assert(peak.center.y == 8 && abs(peak.forward.y) < 0.001)
+	assert(road_sample(nodes[:], 3.5).center.y > 7.1)
+	assert(road_sample(nodes[:], 4.5).center.y > 7.1)
+	nodes[4].heading = 0.3
+	for i in 1 ..< len(nodes) {
+		assert(abs(road_bank(nodes[:], i) - road_bank(nodes[:], i - 1)) < 0.25)
+	}
+	for i in -8 ..= 8 {
+		x := 100 + f32(i)
+		change :=
+			road_limit(x + 1, 100, 0.12) -
+			2 * road_limit(x, 100, 0.12) +
+			road_limit(x - 1, 100, 0.12)
+		assert(abs(change) < 0.05, "height cap must not abruptly flatten the road")
+	}
+}
+
 test_track_and_geometry :: proc() {
+	test_smooth_road()
 	test_corkscrew()
 	test_spiral_joins()
 	assert(track_section_for_music(0.1, 0.1, 0.05, 0.2) == CLIMB)
@@ -290,6 +318,9 @@ test_track_and_geometry :: proc() {
 		"fast-section lookahead must stay above the ship and foreground zone",
 	)
 	assert(len(nodes) == 240)
+	for i in 1 ..< len(nodes) {
+		assert(abs(nodes[i].width - nodes[i - 1].width) < 0.18, "smooth movement width changes")
+	}
 	assert(nodes[10].bass >= 0 && nodes[10].bass <= 1)
 	assert(nodes[90].distance - nodes[89].distance > nodes[20].distance - nodes[19].distance)
 	first, last := nodes[0], nodes[len(nodes) - 1]
@@ -1173,7 +1204,7 @@ test_analysis_dynamics :: proc() {
 }
 
 test_map_cache :: proc() {
-	assert(MAP_VERSION == 6, "regenerate courses with corkscrews")
+	assert(MAP_VERSION == 7, "regenerate courses with rounded crests and width transitions")
 	nodes := [3]Track_Node {
 		{curve_z = 1.25, heading = 0.1, pitch = -0.2, lane = -1, width = 4, distance = 0},
 		{curve_z = 3.50, heading = 0.2, pitch = 0.3, lane = 0, width = 4, distance = 3},

@@ -313,6 +313,47 @@ draw_roll_arch :: proc(frame: Road_Frame, index: int, pulse: f32) {
 	}
 }
 
+draw_road_strip :: proc(near, far: Road_Frame, node: Track_Node, marked: bool) {
+	near_width, far_width := near.width, far.width
+	left := road_point(near, -near_width)
+	right := road_point(near, near_width)
+	next_left := road_point(far, -far_width)
+	next_right := road_point(far, far_width)
+	surface_value := clamp(0.12 + node.pace * 0.10 + node.energy * 0.09 + node.mid * 0.06, 0, 0.82)
+	// Shade each lane independently: this makes steering and traffic readable at speed.
+	for lane_i in 0 ..< 3 {
+		near_left_offset := -near_width + f32(lane_i) * near_width * 2 / 3
+		near_right_offset := -near_width + f32(lane_i + 1) * near_width * 2 / 3
+		far_left_offset := -far_width + f32(lane_i) * far_width * 2 / 3
+		far_right_offset := -far_width + f32(lane_i + 1) * far_width * 2 / 3
+		lane_left := road_point(near, near_left_offset)
+		lane_right := road_point(near, near_right_offset)
+		lane_next_left := road_point(far, far_left_offset)
+		lane_next_right := road_point(far, far_right_offset)
+		lane_lift: f32
+		if lane_i == 1 do lane_lift = 0.045
+		lane_color := pace_color(node.pace, surface_value + lane_lift, 225)
+		rl.DrawTriangle3D(lane_left, lane_next_left, lane_right, lane_color)
+		rl.DrawTriangle3D(lane_right, lane_next_left, lane_next_right, lane_color)
+	}
+
+	rail_color := pace_color(node.pace, 0.78 + node.pace * 0.2, 245)
+	rl.DrawCylinderEx(left, next_left, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
+	rl.DrawCylinderEx(right, next_right, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
+	if marked {
+		for lane_mark in -1 ..= 1 {
+			if lane_mark == 0 do continue
+			mark := f32(lane_mark) * near_width / 3
+			next_mark := f32(lane_mark) * far_width / 3
+			rl.DrawLine3D(
+				road_point(near, mark, 0.055),
+				road_point(far, next_mark, 0.055),
+				rl.Color{205, 225, 255, 225},
+			)
+		}
+	}
+}
+
 draw_ride :: proc(
 	nodes: []Track_Node,
 	current: int,
@@ -358,48 +399,25 @@ draw_ride :: proc(
 		far_position := f32(current + course_segment + 1)
 		if is_rear_skirt do far_position = playhead
 		far := local_road(base, road_sample(nodes, far_position))
-		near_width, far_width := near.width, far.width
-		left := road_point(near, -near_width)
-		right := road_point(near, near_width)
-		next_left := road_point(far, -far_width)
-		next_right := road_point(far, far_width)
-		surface_value := clamp(
-			0.12 + node.pace * 0.10 + node.energy * 0.09 + node.mid * 0.06,
-			0,
-			0.82,
-		)
-		// Shade each lane independently: this makes steering and traffic readable at speed.
-		for lane_i in 0 ..< 3 {
-			near_left_offset := -near_width + f32(lane_i) * near_width * 2 / 3
-			near_right_offset := -near_width + f32(lane_i + 1) * near_width * 2 / 3
-			far_left_offset := -far_width + f32(lane_i) * far_width * 2 / 3
-			far_right_offset := -far_width + f32(lane_i + 1) * far_width * 2 / 3
-			lane_left := road_point(near, near_left_offset)
-			lane_right := road_point(near, near_right_offset)
-			lane_next_left := road_point(far, far_left_offset)
-			lane_next_right := road_point(far, far_right_offset)
-			lane_lift: f32
-			if lane_i == 1 do lane_lift = 0.045
-			lane_color := pace_color(node.pace, surface_value + lane_lift, 225)
-			rl.DrawTriangle3D(lane_left, lane_next_left, lane_right, lane_color)
-			rl.DrawTriangle3D(lane_right, lane_next_left, lane_next_right, lane_color)
-		}
-
-		rail_color := pace_color(node.pace, 0.78 + node.pace * 0.2, 245)
-		rl.DrawCylinderEx(left, next_left, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
-		rl.DrawCylinderEx(right, next_right, 0.045 + node.pace * 0.025, 0.045, 5, rail_color)
-		if i % 2 == 0 {
-			for lane_mark in -1 ..= 1 {
-				if lane_mark == 0 do continue
-				mark := f32(lane_mark) * near_width / 3
-				next_mark := f32(lane_mark) * far_width / 3
-				rl.DrawLine3D(
-					road_point(near, mark, 0.055),
-					road_point(far, next_mark, 0.055),
-					rl.Color{205, 225, 255, 225},
-				)
+		// Keep subdivision points fixed to the song, not the moving playhead.
+		// Only the surface is subdivided; traffic and scenery stay on their slice.
+		steps := 1
+		if course_segment < 16 do steps = 6
+		else if course_segment < 36 do steps = 3
+		for part in 1 ..< steps {
+			t := f32(part) / f32(steps)
+			position := far_position - 1 + t
+			if is_rear_skirt {
+				position = rear_near_position + (playhead - rear_near_position) * t
+			} else if position <= playhead {
+				continue
 			}
+			middle := local_road(base, road_sample(nodes, position))
+			draw_road_strip(near, middle, node, i % 2 == 0)
+			near = middle
 		}
+		draw_road_strip(near, far, node, i % 2 == 0)
+		far_width := far.width
 		// Keep scenery anchored to a fixed slice, not the moving front of the skirt.
 		if is_rear_skirt {
 			near = far
