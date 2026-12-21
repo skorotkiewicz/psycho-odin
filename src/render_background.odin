@@ -25,6 +25,7 @@ background_response :: proc(bass, mid, high, onset, pace, pulse: f32) -> Backgro
 draw_music_background :: proc(
 	width, height: i32,
 	music_time, bass, mid, high, onset, pace, pulse, visual_strength: f32,
+	reality: Reality_Visuals,
 ) {
 	if width <= 0 || height <= 0 do return
 	p := clamp(pace, 0, 1)
@@ -117,6 +118,7 @@ draw_music_background :: proc(
 	}
 
 	// Deterministic stars avoid stored assets and remain stable between frames.
+	orion := ORION
 	for star in 0 ..< 48 {
 		star_f := f32(star)
 		x_seed := f32((star * 73 + 19) % 997) / 997
@@ -132,7 +134,41 @@ draw_music_background :: proc(
 		alpha := u8(clamp((8 + intensity * 95) * strength, 0, 125))
 		radius := 0.45 + intensity * 1.45
 		star_color := pace_color(p + y_seed * 0.14, 0.60 + intensity * 0.32, alpha)
-		rl.DrawCircleV({x_seed * f32(width) + drift_x, y_seed * f32(height)}, radius, star_color)
+		position := rl.Vector2{x_seed * f32(width) + drift_x, y_seed * f32(height)}
+		if reality.kind == .Constellation && star < len(orion) {
+			// Reuse the existing stars, including their individual twinkle.
+			// A handful line up like a distant figure; don't connect the dots.
+			anchor := rl.Vector2 {
+				f32(width) * (0.5 + 0.24 * reality.side),
+				f32(height) * (0.24 + reality.tilt * 0.18),
+			}
+			dot := orion[star]
+			dot.x = dot.x * reality.side + dot.y * reality.tilt
+			pull := reality.pull * reality.light
+			position += (anchor + dot * scene_radius - position) * reality.pull
+			radius += 1.8 * pull
+			star_color = rl.ColorLerp(star_color, rl.WHITE, 0.85 * pull)
+		}
+		rl.DrawCircleV(position, radius, star_color)
 	}
 	rl.EndBlendMode()
+}
+
+// Offsets in screen-height units, loosely suggesting a striding figure.
+ORION :: [?]rl.Vector2 {
+	{0, -0.106},
+	{-0.01, -0.082},
+	{0.012, -0.084},
+	{-0.036, -0.05},
+	{0.03, -0.055},
+	{-0.067, -0.015},
+	{-0.048, 0.012},
+	{0.056, -0.028},
+	{0.09, -0.05},
+	{-0.018, 0.016},
+	{0.015, 0.019},
+	{-0.055, 0.061},
+	{-0.092, 0.09},
+	{0.045, 0.057},
+	{0.039, 0.112},
 }

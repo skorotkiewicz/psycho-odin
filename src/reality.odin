@@ -6,11 +6,73 @@ import rl "vendor:raylib"
 // One step per processed audio slice, independent of frame rate. Drift is
 // visual only: neither the steering model nor the drift score uses it.
 Reality_State :: struct {
-	previous, drift: f32,
-	alignment_start: int,
+	previous, drift, recent: f32,
+	next_chance:             int,
+	encounter:               Encounter,
 }
 
-reality_step :: proc(state: Reality_State, node: Track_Node, index, streak: int) -> Reality_State {
+Formation :: enum {
+	None,
+	Constellation,
+	Iris,
+	Wings,
+	Crown,
+}
+
+Encounter :: struct {
+	kind:               Formation,
+	start, duration:    int,
+	side, tilt, extent: f32,
+}
+
+// One roll per two movements at most. A missed opportunity stays missed;
+// a dense run of kicks must not turn it into a guaranteed encounter.
+encounter_step :: proc(
+	next: ^Reality_State,
+	index: int,
+	song_id: u64,
+	config: Game_Config,
+	section: i32,
+) {
+	random := (song_id ~ u64(index)) * 0x9e3779b97f4a7c15
+	random = (random ~ (random >> 32)) * 0xd6e8feb86659fd93
+	next.next_chance = index + 2 * TRACK_SECTION_LENGTH
+	if (random >> 56) >= 96 do return
+
+	// The tallest ridges are about 15 slices ahead at the peak. Only
+	// select them if that part of this movement actually draws terrain.
+	terrain :=
+		!is_roll(section) && section != SPIRAL && (section != TUNNEL || !config.kaleidoscope)
+	options: [4]Formation
+	count := 0
+	for kind in ([?]Formation{.Constellation, .Iris, .Wings, .Crown}) {
+		if kind == next.encounter.kind do continue
+		if kind == .Iris && !config.kaleidoscope do continue
+		if kind == .Wings && !config.impossible_geometry do continue
+		if kind == .Crown && (!terrain || index % TRACK_SECTION_LENGTH > 24) do continue
+		options[count] = kind
+		count += 1
+	}
+	if count == 0 do return
+	next.encounter = {
+		kind     = options[int((random >> 32) % u64(count))],
+		start    = index,
+		duration = 28 + int((random >> 24) % 21),
+		side     = 1 if random & 1 == 0 else -1,
+		tilt     = f32((random >> 8) & 255) / 255 - 0.5,
+		// Occasionally stop short of the symmetry that completes the illusion.
+		extent   = 0.52 if random & 6 == 0 else 1,
+	}
+	next.next_chance = index + 380 + int((random >> 40) % 301)
+}
+
+reality_step :: proc(
+	state: Reality_State,
+	node: Track_Node,
+	index, streak: int,
+	song_id: u64,
+	config: Game_Config,
+) -> Reality_State {
 	next := state
 	next.previous = state.drift
 	intensity := node.energy * 0.48 + node.activity * 0.32 + node.pace * 0.20
@@ -20,12 +82,17 @@ reality_step :: proc(state: Reality_State, node: Track_Node, index, streak: int)
 	rate := f32(0.065) if target > state.drift else f32(0.033)
 	next.drift += (target - state.drift) * rate
 	if next.drift < 0.001 do next.drift = 0
-	// Only a real musical accent can start an alignment. Never use synthetic
-	// pickup beats, and leave at least fourteen seconds between appearances.
-	if next.drift > 0.54 &&
+	// Compare the attack with the preceding music, not the synthetic pickup beat.
+	weight := visual_weight(node)
+	next.recent += (weight - state.recent) * 0.08
+	if config.pareidolia &&
+	   config.reality_drift &&
+	   !config.reduced_motion &&
+	   index >= state.next_chance &&
+	   next.drift > 0.5 &&
 	   node.onset >= 0.6 &&
-	   (state.alignment_start == 0 || index - state.alignment_start >= 140) {
-		next.alignment_start = index
+	   weight - state.recent > 0.2 {
+		encounter_step(&next, index, song_id, config, node.section)
 	}
 	return next
 }
@@ -50,15 +117,26 @@ reality_visuals :: proc(
 		light = strength * reality_fade(drift, 0.08, 0.63),
 	}
 	if config.impossible_geometry do fx.fold = reality_fade(drift, 0.27, 0.69)
-	if config.pareidolia && state.alignment_start != 0 {
-		age := (f32(current - state.alignment_start) + fraction) * STEP
-		fx.align = reality_fade(age, 0, 1.65) * (1 - reality_fade(age, 1.95, 3.6))
+	event := state.encounter
+	if config.pareidolia && event.kind != .None {
+		t := (f32(current - event.start) + fraction) / f32(event.duration)
+		if t > 0 && t < 1 {
+			fx.kind, fx.side, fx.tilt = event.kind, event.side, event.tilt
+			fx.age = t * f32(event.duration) * STEP
+			// No plateau or cut: approach, pass through, then separate again.
+			fx.pull =
+				event.extent *
+				reality_fade(1 - abs(2 * t - 1), 0, 1) *
+				reality_fade(drift, 0.15, 0.5)
+		}
 	}
 	return fx
 }
 
 Reality_Visuals :: struct {
-	drift, light, fold, align: f32,
+	drift, light, fold:    f32,
+	kind:                  Formation,
+	pull, side, tilt, age: f32,
 }
 
 // The three projected axes sum to zero. Each flight gains height in its
@@ -106,52 +184,6 @@ draw_endless_stair :: proc(center: rl.Vector2, size, angle, pace, light, time: f
 	}
 }
 
-// Two drifting astrolabes and a separate ribbon happen to line up for a
-// moment. No facial texture, fixed pupils, or HUD overlay.
-draw_alignment :: proc(center: rl.Vector2, scale, pace: f32, fx: Visual_Score) {
-	r := fx.reality
-	if r.align <= 0 do return
-	light := r.light * reality_fade(r.align, 0, 0.45)
-	split := 1 - r.align
-	for side in ([?]f32{-1, 1}) {
-		pivot := center + rl.Vector2{side * (0.155 + split * 0.28), side * split * 0.15} * scale
-		for orbit in 0 ..< 3 {
-			// A bounded offset keeps the convergence speed independent of song length.
-			wobble := f32(math.sin(f64(fx.phase + fx.time * 0.37)))
-			angle := side * (wobble + f32(orbit) * math.PI / 3) * split + (f32(orbit) - 1) * 0.42
-			x := polar_ray(angle)
-			y := rl.Vector2{-x.y, x.x}
-			radius := scale * (0.08 - f32(orbit) * 0.021)
-			tint := visual_ink(pace, 65 + f32(orbit) * 63, light * 205)
-			previous: rl.Vector2
-			for k in 0 ..= 32 {
-				u := polar_ray(
-					f32(k) * f32(math.PI / 16) + fx.phase + fx.time * 0.32 + f32(orbit) * 2.1,
-				)
-				point := pivot + radius * (x * u.x + y * u.y * (0.42 + 0.24 * f32(orbit)))
-				if k > 0 && k % 8 != 1 do rl.DrawLineEx(previous, point, 1.8, tint)
-				previous = point
-			}
-		}
-		star := pivot + polar_ray(fx.time + side * 1.8) * scale * 0.085 * split
-		rl.DrawCircleGradient(star, scale * 0.048, visual_ink(pace, 128, light * 215), rl.BLANK)
-	}
-	for layer in 0 ..< 3 {
-		previous: rl.Vector2
-		for i in 0 ..= 48 {
-			x := f32(i) / 24 - 1
-			y :=
-				0.13 +
-				f32(math.cos(f64(x * 6.2 + f32(layer) * 0.18))) * 0.048 +
-				f32(layer) * 0.011 +
-				split * 0.095 * f32(math.sin(f64(fx.time + 4 * x)))
-			point := center + scale * rl.Vector2{x * (0.41 + split * 0.24), y}
-			if i > 0 do rl.DrawLineEx(previous, point, 1.6, visual_ink(pace, 90 + f32(layer) * 30, light * (1 - x * x) * 118))
-			previous = point
-		}
-	}
-}
-
 draw_reality :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 	r := fx.reality
 	if r.light < 0.01 do return
@@ -164,7 +196,18 @@ draw_reality :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 				width * (0.5 + side * 0.335),
 				height * (0.36 + 0.105 * f32(math.sin(f64(angle)))),
 			}
-			light := r.light * r.fold * (1 - r.align * 0.75)
+			light := r.light * r.fold
+			if r.kind == .Wings {
+				// The two continuing stair loops almost meet, like folded wings.
+				position.x +=
+					(width * (0.5 + r.tilt * 0.31) + side * scale * 0.17 - position.x) * r.pull
+				position.y += (height * (0.24 + side * r.tilt * 0.09) - position.y) * r.pull
+				// Mirror the triangles without winding through accumulated rotations.
+				// Pick the shortest path once at entry, not on each frame:
+				// crossing ±π mid-turn would otherwise reverse the rotation.
+				travel := side * r.age * 0.105
+				angle += (wrapped_angle_delta(side * 0.59, angle - travel) - travel) * r.pull
+			}
 			size := scale * (0.22 + 0.13 * r.drift)
 			draw_endless_stair(position, size, angle, pace, light, fx.time)
 			if r.drift > 0.66 {
@@ -179,5 +222,4 @@ draw_reality :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 			}
 		}
 	}
-	draw_alignment({width * 0.5, height * 0.19}, scale, pace, fx)
 }

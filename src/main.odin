@@ -413,7 +413,7 @@ run_game :: proc() -> int {
 					pulse = 1
 					audio_fx_trigger_tingle()
 				}
-				reality = reality_step(reality, node, i, streak)
+				reality = reality_step(reality, node, i, streak, song_id, config)
 				psycho_remaining = psycho_step(psycho_remaining, streak, node)
 				if collected {
 					multiplier := pickup_multiplier(
@@ -562,6 +562,7 @@ run_game :: proc() -> int {
 			pace_now,
 			0 if config.reduced_motion else pulse,
 			0 if config.reduced_motion else visual_amount,
+			fx.reality,
 		)
 		draw_visual_sky(scene.texture.width, scene.texture.height, pace_now, fx)
 		draw_reality(scene.texture.width, scene.texture.height, pace_now, fx)

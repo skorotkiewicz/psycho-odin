@@ -46,9 +46,10 @@ of the entire ride.
   through banked turns for drift points, dodge hazards, repair shields, and catch
   gold boosts for six seconds of double-score overdrive.
 - **Reality Drift.** Sustained intensity and streaks slowly change the sky.
-  Distant ridges reflect overhead, stairways climb back into themselves, and
-  orbital rings sometimes line up with a ribbon. Quiet passages gradually
-  unwind the illusion. Only the scenery changes, never the playable lanes.
+  Distant ridges reflect overhead and stairways climb back into themselves.
+  A strong musical contrast can briefly align stars, mandala petals, ridges
+  or stairs. Some songs have none; the same formation never appears twice
+  in a row. Quiet passages gradually unwind the illusion. Only the scenery changes, never the playable lanes.
 - **PSYCHO mode.** Keep a streak of ten pickups during fast, active music for
   double pickup points, spectral trails and extra tunnel gates. This stacks
   with overdrive. A broken streak ends it immediately; a lull fades it out

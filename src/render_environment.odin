@@ -21,7 +21,7 @@ draw_visual_sky :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 	if fx.strength <= 0 do return
 	center := rl.Vector2{f32(w) * 0.5, f32(h) * 0.46}
 	scale := f32(min(w, h))
-	light := fx.strength * (1 - fx.build * 0.65) * (1 - fx.reality.align * 0.65)
+	light := fx.strength * (1 - fx.build * 0.65)
 	clock := fx.time if !fx.reduced else f32(0)
 	if fx.build > 0 do rl.DrawRectangle(0, 0, w, h, rl.Color{0, 0, 10, u8(185 * fx.build * fx.strength)})
 	rl.BeginBlendMode(.ADDITIVE)
@@ -29,6 +29,15 @@ draw_visual_sky :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 	if fx.kaleidoscope {
 		span := scale * (0.35 + fx.mid * 0.09 - fx.build * 0.13 + fx.release * 0.17)
 		span *= 1 + fx.reality.drift * 0.105 * f32(math.sin(f64(clock * 1.7)))
+		// Flatten only the outside facets, leaving a round aperture inside.
+		// The moving rosette stays recognizable before and after the alignment.
+		rosette := center
+		iris: f32
+		if fx.reality.kind == .Iris {
+			iris = fx.reality.pull
+			rosette +=
+				scale * iris * rl.Vector2{fx.reality.side * 0.20, -0.19 + fx.reality.tilt * 0.14}
+		}
 		for layer in 0 ..< 3 {
 			spin := clock * (0.047 if layer % 2 == 0 else -0.064)
 			phase := fx.phase + spin + f32(layer) * 0.21 + fx.psycho * 0.34
@@ -42,13 +51,15 @@ draw_visual_sky :: proc(w, h: i32, pace: f32, fx: Visual_Score) {
 			for petal in 0 ..< fx.petals {
 				step := f32(2 * math.PI) / f32(fx.petals)
 				a := phase + f32(petal) * step
-				root := center + polar_ray(a) * inner
-				tip := center + polar_ray(a) * outer
+				ray := polar_ray(a)
+				root := rosette + ray * inner * (1 - iris * 0.48)
+				axis := rl.Vector2{1, 1 - iris * 0.68}
+				tip := rosette + ray * axis * outer
 				for sign in ([?]f32{-1, 1}) {
-					elbow := center + polar_ray(a + sign * step * 0.40) * (outer * 0.70)
+					elbow := rosette + polar_ray(a + sign * step * 0.40) * axis * (outer * 0.70)
 					rl.DrawLineEx(root, elbow, 1.2, tint)
 					rl.DrawLineEx(elbow, tip, 1.6, tint)
-					if layer == 0 do rl.DrawLineEx(elbow, center + polar_ray(a + sign * step) * inner, 1, tint)
+					if layer == 0 do rl.DrawLineEx(elbow, rosette + polar_ray(a + sign * step) * inner * (1 - iris * 0.48), 1, tint)
 				}
 				rl.DrawCircleGradient(
 					tip,
@@ -124,11 +135,19 @@ draw_spectrum :: proc(
 				ridge := f32(math.sin(f64(phase))) * 0.5 + 0.5
 				x := sign * (frame.width + 4 + r * (3 + r))
 				y := -4 + r * (1.4 + ridge * 2.3 + band * 5 + fx.mid * 1.8)
+				// Shape two outer ridges into uneven horns on one side of
+				// the highway. Both ends use the same world slice at each join.
+				if fx.reality.kind == .Crown && sign == fx.reality.side && row >= 3 {
+					z := f32(index + k) - fx.time / STEP - 15
+					peaks := max(0, 1 - abs(abs(z) - 4) * 0.34)
+					y += fx.reality.pull * (r - 2) * peaks * (4 + fx.reality.tilt * z * 0.35)
+				}
 				points[k] = frame.center + frame.side * x + frame.up * y
 			}
 			color := visual_ink(a.pace, 28 + r * 24, light * (120 + r * 14))
 			rl.DrawLine3D(points[0], points[1], color)
 			if row != 0 do rl.DrawLine3D(prev, points[0], color)
+			prev = points[0]
 			// At high drift, an inverted ridge closes over the sky. Reflect
 			// only the far terrain, never the driveable surface or traffic.
 			if row >= 2 && fx.reality.fold > 0 && light > 0.01 {
@@ -143,7 +162,6 @@ draw_spectrum :: proc(
 					visual_ink(a.pace, 180 + r * 14, light * fx.reality.fold * 95),
 				)
 			}
-			prev = points[0]
 		}
 	}
 }

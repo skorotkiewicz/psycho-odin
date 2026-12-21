@@ -14,8 +14,8 @@ shockwaves = true
 neon_flowers = true
 # Slow changes to the sky and landscape. Reduced motion disables all three.
 reality_drift = true
-pareidolia = false # XXX
-impossible_geometry = false # XXX
+pareidolia = true
+impossible_geometry = false
 # Red-box impact only: 0 = off, 1 = original shake. Reduced motion overrides it.
 camera_shake = 1.0
 reduced_motion = false

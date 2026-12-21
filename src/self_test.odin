@@ -1364,39 +1364,81 @@ test_reality :: proc() {
 	state, chain: Reality_State
 	for i in 0 ..< 60 {
 		previous := state.drift
-		state = reality_step(state, intense, i, 0)
-		chain = reality_step(chain, intense, i, PSYCHO_STREAK)
+		state = reality_step(state, intense, i, 0, 123, config)
+		chain = reality_step(chain, intense, i, PSYCHO_STREAK, 123, config)
 		assert(state.previous == previous && state.drift > previous && chain.drift <= 1)
-		if i == 0 do assert(state.alignment_start == 0 && state.drift < 0.07)
+		if i == 0 do assert(state.encounter.kind == .None && state.drift < 0.07)
 	}
-	assert(chain.drift > state.drift && state.alignment_start > 0)
-	start := state.alignment_start
-	peak := reality_visuals(state, start + 18, 0, 1, config)
-	assert(peak.align == 1 && peak.fold > 0.9)
-	assert(
-		reality_visuals(state, start + 18, 0, 1, config) == peak,
-		"paused samples must not animate",
-	)
-	assert(reality_visuals(state, start + 36, 0, 1, config).align == 0)
-	assert(reality_visuals(state, start + 18, 0, 0, config) == {})
+	// A steady loud passage has no surprise, even with constant onsets.
+	assert(chain.drift > state.drift && state.encounter.kind == .None)
+	state.encounter = {
+		kind     = .Iris,
+		start    = 100,
+		duration = 36,
+		extent   = 1,
+	}
+	peak := reality_visuals(state, 118, 0, 1, config)
+	assert(peak.kind == .Iris && peak.pull == 1 && peak.fold > 0.9)
+	assert(reality_visuals(state, 118, 0, 1, config) == peak, "paused samples must not animate")
+	assert(reality_visuals(state, 100, 0, 1, config).pull == 0)
+	assert(reality_visuals(state, 136, 0, 1, config).pull == 0)
+	assert(reality_visuals(state, 118, 0, 0, config) == {})
 	for option in ([?]string{"reality_drift = false", "reduced_motion = true"}) {
-		assert(reality_visuals(state, start + 18, 0, 1, parse_game_config(option)) == {})
+		assert(reality_visuals(state, 118, 0, 1, parse_game_config(option)) == {})
 	}
-	no_face := reality_visuals(state, start + 18, 0, 1, parse_game_config("pareidolia = false"))
-	assert(no_face.align == 0 && no_face.fold == peak.fold)
+	no_face := reality_visuals(state, 118, 0, 1, parse_game_config("pareidolia = false"))
+	assert(no_face.pull == 0 && no_face.fold == peak.fold)
 	no_stairs := reality_visuals(
 		state,
-		start + 18,
+		118,
 		0,
 		1,
 		parse_game_config("impossible_geometry = false"),
 	)
-	assert(no_stairs.fold == 0 && no_stairs.align == peak.align)
-	assert(reality_step(state, intense, start + 139, 0).alignment_start == start)
-	assert(reality_step(state, intense, start + 140, 0).alignment_start == start + 140)
-	calming := reality_step(chain, {}, 60, PSYCHO_STREAK)
+	assert(no_stairs.fold == 0 && no_stairs.pull == peak.pull)
+	// Exercise the actual selection path with repeated musical contrasts.
+	seen: bit_set[Formation]
+	misses, partials: int
+	for seed in 0 ..< 128 {
+		before := Reality_State {
+			drift = 0.8,
+		}
+		for phrase in 0 ..< 8 {
+			i := 128 + phrase * 704
+			after := reality_step(before, intense, i, 0, u64(seed), config)
+			assert(after == reality_step(before, intense, i, 0, u64(seed), config))
+			e := after.encounter
+			if e.start == i {
+				assert(e.kind != before.encounter.kind && after.next_chance >= i + 380)
+				seen += {e.kind}
+				if e.extent < 1 do partials += 1
+			} else {
+				assert(after.next_chance >= i + 2 * TRACK_SECTION_LENGTH)
+				misses += 1
+			}
+			assert(
+				reality_step(after, intense, after.next_chance - 1, 0, u64(seed), config).encounter ==
+				e,
+			)
+			before = after
+			before.recent = 0
+		}
+	}
+	assert(seen == {.Constellation, .Iris, .Wings, .Crown} && misses > 0 && partials > 0)
+	// A section without terrain or the two optional sky layers may have no
+	// eligible shape left. Skip it rather than repeating a constellation.
+	minimal := parse_game_config("impossible_geometry = false\nkaleidoscope = false")
+	for seed in 0 ..< 32 {
+		limited := Reality_State {
+			drift = 0.8,
+		}
+		limited.encounter.kind = .Constellation
+		encounter_step(&limited, 128, u64(seed), minimal, CORKSCREW)
+		assert(limited.encounter.start == 0)
+	}
+	calming := reality_step(chain, {}, 60, PSYCHO_STREAK, 123, config)
 	assert(calming.drift < chain.drift && calming.drift > 0.9 * chain.drift)
-	for i in 61 ..< 300 do calming = reality_step(calming, {}, i, PSYCHO_STREAK)
+	for i in 61 ..< 300 do calming = reality_step(calming, {}, i, PSYCHO_STREAK, 123, config)
 	assert(calming.drift == 0)
 	assert(reality_visuals({}, 0, 0, 1, config) == {}, "restart must clear the sky")
 	fmt.println("self-test: reality drift, visual options and alignment timing ok")
